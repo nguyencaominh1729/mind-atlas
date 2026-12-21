@@ -249,7 +249,7 @@ export function CrossAtlasModal() {
       ref={dialogRef}
       data-testid="cross-atlas-dialog"
       aria-labelledby={headingId}
-      className="studio-dialog !max-w-[560px]"
+      className="studio-dialog !max-w-[min(560px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] overflow-y-auto"
       {...closedByProp}
     >
       {/* Modal Header */}

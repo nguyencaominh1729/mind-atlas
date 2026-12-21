@@ -192,7 +192,7 @@ export function TopBar({
             data-testid="topbar-version-badge"
             className="rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.04em] text-text-secondary"
           >
-            V2.3
+            V2.4
           </span>
         </div>
 

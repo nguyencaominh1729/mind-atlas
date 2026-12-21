@@ -100,7 +100,15 @@ function ViewportZoomSync() {
   return null;
 }
 
-function KnowledgeCanvasInner() {
+export interface KnowledgeCanvasProps {
+  compactMobile?: boolean;
+  onMobileNodeTap?: (nodeId: string) => void;
+}
+
+function KnowledgeCanvasInner({
+  compactMobile = false,
+  onMobileNodeTap,
+}: KnowledgeCanvasProps) {
   const activeDocument = useAtlasStore((s) => s.activeDocument);
   const units = useAtlasStore((s) => s.units);
   const graph = useAtlasStore((s) => s.graph);
@@ -222,7 +230,15 @@ function KnowledgeCanvasInner() {
     initializedKeyRef.current = graphKey;
 
     const rafId = window.requestAnimationFrame(() => {
-      if (graphHasSavedViewport && graph.viewport.zoom > 0) {
+      if (compactMobile) {
+        syncZoomTier(0.68, true);
+        void fitView({
+          padding: 0.16,
+          duration: 0,
+          minZoom: 0.35,
+          maxZoom: 0.85,
+        });
+      } else if (graphHasSavedViewport && graph.viewport.zoom > 0) {
         syncZoomTier(graph.viewport.zoom, true);
         void setViewport(graph.viewport, { duration: 0 });
       } else {
@@ -236,7 +252,7 @@ function KnowledgeCanvasInner() {
     });
 
     return () => window.cancelAnimationFrame(rafId);
-  }, [graph, graphHasSavedViewport, fitView, setViewport, syncZoomTier]);
+  }, [compactMobile, graph, graphHasSavedViewport, fitView, setViewport, syncZoomTier]);
 
   // Clear transient drag overlays when Undo/Redo restores historical node coordinates
   useEffect(() => {
@@ -541,8 +557,11 @@ function KnowledgeCanvasInner() {
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: AtlasFlowNode) => {
       selectNode(node.id);
+      if (compactMobile) {
+        onMobileNodeTap?.(node.id);
+      }
     },
-    [selectNode],
+    [compactMobile, onMobileNodeTap, selectNode],
   );
 
   const handleEdgeClick = useCallback(
@@ -724,51 +743,57 @@ function KnowledgeCanvasInner() {
       </ReactFlow>
 
       {/* Floating Cross-Atlas 2-Way Evidence Comparison Card (shown when a Cross-Atlas semantic edge is selected) */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex justify-center">
-        <EdgeEvidencePanel />
-      </div>
+      {!compactMobile ? (
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex justify-center">
+          <EdgeEvidencePanel />
+        </div>
+      ) : null}
 
       {/* Top-right compact telemetry strip (pinned indicator + node count) */}
-      <div className="pointer-events-none absolute top-3 right-3 z-20 flex items-center gap-1.5">
-        {pinnedCount > 0 ? (
+      {!compactMobile ? (
+        <div className="pointer-events-none absolute top-3 right-3 z-20 flex items-center gap-1.5">
+          {pinnedCount > 0 ? (
+            <span
+              data-testid="canvas-pinned-badge"
+              className="inline-flex items-center gap-1 rounded-[6px] border border-border-accent bg-surface-elevated px-2 py-1 font-mono text-[11px] font-medium tabular-nums text-accent-amber-text shadow-[var(--shadow-elevated)]"
+            >
+              <Pin className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+              <span>{pinnedCount} đã ghim</span>
+            </span>
+          ) : null}
           <span
-            data-testid="canvas-pinned-badge"
-            className="inline-flex items-center gap-1 rounded-[6px] border border-border-accent bg-surface-elevated px-2 py-1 font-mono text-[11px] font-medium tabular-nums text-accent-amber-text shadow-[var(--shadow-elevated)]"
+            data-testid="canvas-node-count"
+            className="inline-flex items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 py-1 font-mono text-[11px] tabular-nums text-text-secondary shadow-[var(--shadow-elevated)]"
           >
-            <Pin className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-            <span>{pinnedCount} đã ghim</span>
+            <span>
+              {visibleSubgraph.hiddenNodeIds.size > 0
+                ? `${flowNodes.length}/${rawNodes?.length ?? flowNodes.length} thẻ`
+                : `${flowNodes.length} thẻ`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{flowEdges.length} liên kết</span>
           </span>
-        ) : null}
-        <span
-          data-testid="canvas-node-count"
-          className="inline-flex items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 py-1 font-mono text-[11px] tabular-nums text-text-secondary shadow-[var(--shadow-elevated)]"
-        >
-          <span>
-            {visibleSubgraph.hiddenNodeIds.size > 0
-              ? `${flowNodes.length}/${rawNodes?.length ?? flowNodes.length} thẻ`
-              : `${flowNodes.length} thẻ`}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>{flowEdges.length} liên kết</span>
-        </span>
-      </div>
+        </div>
+      ) : null}
 
-      {/* Bottom-left Floating Semantic Zoom & Layout HUD */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20">
-        <ZoomHud
-          showMiniMap={showMiniMap}
-          onToggleMiniMap={() => setShowMiniMap((prev) => !prev)}
-          onAfterRelayout={handleAfterRelayout}
-        />
-      </div>
+      {/* Bottom-left Floating Semantic Zoom & Layout HUD (desktop only) */}
+      {!compactMobile ? (
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20">
+          <ZoomHud
+            showMiniMap={showMiniMap}
+            onToggleMiniMap={() => setShowMiniMap((prev) => !prev)}
+            onAfterRelayout={handleAfterRelayout}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export function KnowledgeCanvas() {
+export function KnowledgeCanvas(props: KnowledgeCanvasProps = {}) {
   return (
     <ReactFlowProvider>
-      <KnowledgeCanvasInner />
+      <KnowledgeCanvasInner {...props} />
     </ReactFlowProvider>
   );
 }

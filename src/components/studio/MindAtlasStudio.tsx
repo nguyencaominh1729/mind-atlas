@@ -4,6 +4,7 @@ import { MotionConfig } from "framer-motion";
 import { AlertCircle, CheckCircle2, Info, KeyRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
+import { MobileStudioShell } from "@/components/mobile/MobileStudioShell";
 import { ByokSettingsModal } from "@/components/studio/ByokSettingsModal";
 import { CommandPalette } from "@/components/studio/CommandPalette";
 import { CrossAtlasModal } from "@/components/studio/CrossAtlasModal";
@@ -14,6 +15,7 @@ import {
 import { SplitWorkspace } from "@/components/studio/SplitWorkspace";
 import { TopBar } from "@/components/studio/TopBar";
 import { isStudioTheme, THEME_STORAGE_KEY } from "@/lib/ui/theme";
+import { useIsMobileViewport } from "@/lib/ui/use-mobile-viewport";
 import { useAtlasStore } from "@/store/useAtlasStore";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -65,6 +67,7 @@ export default function MindAtlasStudio() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const lastExpandedCommandNonceRef = useRef<number>(0);
   const [isReaderCollapsed, setIsReaderCollapsed] = useState(false);
+  const isMobileViewport = useIsMobileViewport();
 
   // Auto-expand collapsed desktop reader panel when a reader command is triggered (e.g. from Ctrl+K)
   useEffect(() => {
@@ -204,18 +207,24 @@ export default function MindAtlasStudio() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-surface-void text-text-primary">
-        <TopBar
-          isReaderCollapsed={isReaderCollapsed}
-          onToggleReader={toggleReaderPane}
-          onTriggerImport={triggerImportJson}
-        />
+        {isMobileViewport ? (
+          <MobileStudioShell onTriggerImport={triggerImportJson} />
+        ) : (
+          <>
+            <TopBar
+              isReaderCollapsed={isReaderCollapsed}
+              onToggleReader={toggleReaderPane}
+              onTriggerImport={triggerImportJson}
+            />
 
-        <OnboardingBanner />
+            <OnboardingBanner />
 
-        <SplitWorkspace
-          readerPanelRef={readerPanelRef}
-          onReaderCollapsedChange={setIsReaderCollapsed}
-        />
+            <SplitWorkspace
+              readerPanelRef={readerPanelRef}
+              onReaderCollapsedChange={setIsReaderCollapsed}
+            />
+          </>
+        )}
 
         <ByokSettingsModal />
         <CrossAtlasModal />
@@ -246,7 +255,7 @@ export default function MindAtlasStudio() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed right-4 bottom-16 z-50 max-w-md"
+          className="pointer-events-none fixed right-3 bottom-[72px] left-3 z-50 sm:right-4 sm:bottom-16 sm:left-auto sm:max-w-md"
         >
           {notice ? (
             <div

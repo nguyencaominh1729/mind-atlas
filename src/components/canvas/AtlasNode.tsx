@@ -942,7 +942,22 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
           <div
             ref={scrollBodyRef}
             data-testid="micro-scroll-body"
-            className="studio-scroll mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1"
+            onTouchStart={(event) => {
+              event.stopPropagation();
+            }}
+            onTouchMove={(event) => {
+              event.stopPropagation();
+            }}
+            onPointerDown={(event) => {
+              const el = event.currentTarget;
+              if (
+                event.pointerType !== "mouse" ||
+                el.scrollHeight > el.clientHeight + 1
+              ) {
+                event.stopPropagation();
+              }
+            }}
+            className="nodrag nopan nowheel atlas-micro-scroll studio-scroll mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain touch-pan-y pr-1"
           >
             {data.summary ? (
               <p className="text-[13px] leading-[1.55] text-text-secondary">

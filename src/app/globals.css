@@ -14,6 +14,7 @@
   --surface-void: #faf8f4;
   --surface-base: #f3efe7;
   --surface-elevated: #ffffff;
+  --surface-card: #ffffff;
   --surface-overlay: #fffdf9;
   --surface-subtle: #eae4d9;
 
@@ -85,6 +86,7 @@
   --surface-void: #121110;
   --surface-base: #161513;
   --surface-elevated: #1a1917;
+  --surface-card: #1a1917;
   --surface-overlay: #22201d;
   --surface-subtle: #2b2926;
 
@@ -144,6 +146,7 @@
   --color-surface-void: var(--surface-void);
   --color-surface-base: var(--surface-base);
   --color-surface-elevated: var(--surface-elevated);
+  --color-surface-card: var(--surface-card);
   --color-surface-overlay: var(--surface-overlay);
   --color-surface-subtle: var(--surface-subtle);
 
@@ -354,6 +357,93 @@ dialog.studio-dialog::backdrop {
 .atlas-canvas .react-flow__selection {
   background: var(--anchor-highlight-bg);
   border: 1px solid var(--accent-amber);
+}
+
+/* Touch-safe vertical scroll inside Micro AtlasNode & Mobile detail sheets */
+.atlas-micro-scroll {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Mobile horizontal scroll rails (breadcrumbs, filter pills) */
+.mobile-scroll-rail {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mobile-scroll-rail::-webkit-scrollbar {
+  display: none;
+}
+
+/* Native <input type="range"> Page Scrubber (Modern Web Guidance compliant) */
+.mobile-scrubber-range {
+  --slider-track-size: 6px;
+  --slider-thumb-size: 20px;
+  --slider-track-color: var(--surface-subtle);
+  --slider-fill-color: var(--accent-amber);
+  --slider-thumb-color: var(--accent-amber);
+  --slider-progress: 0%;
+
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+.mobile-scrubber-range::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+.mobile-scrubber-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc(
+    (var(--slider-track-size) - var(--slider-thumb-size)) / 2
+  );
+  border: 2px solid var(--surface-elevated);
+  border-radius: 9999px;
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+}
+
+.mobile-scrubber-range::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 9999px;
+  background: var(--slider-track-color);
+}
+
+.mobile-scrubber-range::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 9999px;
+  background: var(--slider-fill-color);
+}
+
+.mobile-scrubber-range::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--surface-elevated);
+  border-radius: 9999px;
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
 }
 
 @media (prefers-reduced-motion: reduce) {
