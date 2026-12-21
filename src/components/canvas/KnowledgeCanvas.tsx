@@ -22,6 +22,12 @@ import { AtlasNode } from "@/components/canvas/AtlasNode";
 import { SemanticEdge } from "@/components/canvas/SemanticEdge";
 import { ZoomHud } from "@/components/canvas/ZoomHud";
 import { estimateNodeDimensions } from "@/lib/layout/elk-layout";
+import { ZOOM_TIER_TARGET_ZOOM } from "@/lib/layout/semantic-zoom";
+import {
+  computeVisibleGraph,
+  findNextCanvasNode,
+  type CanvasNavDirection,
+} from "@/lib/layout/subtree";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type { AtlasFlowEdge, AtlasFlowNode } from "@/types/atlas";
 
@@ -100,16 +106,30 @@ function KnowledgeCanvasInner() {
   const layoutNonce = useAtlasStore((s) => s.layoutNonce);
   const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
   const canvasFocusTarget = useAtlasStore((s) => s.canvasFocusTarget);
+  const canvasCommand = useAtlasStore((s) => s.canvasCommand);
+  const rightPaneTab = useAtlasStore((s) => s.rightPaneTab);
 
   const selectNode = useAtlasStore((s) => s.selectNode);
+  const focusAnchorFromNode = useAtlasStore((s) => s.focusAnchorFromNode);
+  const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
+  const toggleNodeCollapse = useAtlasStore((s) => s.toggleNodeCollapse);
+  const expandNode = useAtlasStore((s) => s.expandNode);
   const pinNodePosition = useAtlasStore((s) => s.pinNodePosition);
   const updateCanvasViewport = useAtlasStore((s) => s.updateCanvasViewport);
   const syncZoomTier = useAtlasStore((s) => s.syncZoomTier);
   const generateAtlas = useAtlasStore((s) => s.generateAtlas);
   const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
 
-  const { fitView, setCenter, setViewport, getZoom, getNode, zoomIn, zoomOut } =
-    useReactFlow<AtlasFlowNode, AtlasFlowEdge>();
+  const {
+    fitView,
+    setCenter,
+    setViewport,
+    getZoom,
+    getNode,
+    zoomIn,
+    zoomOut,
+    zoomTo,
+  } = useReactFlow<AtlasFlowNode, AtlasFlowEdge>();
 
   const [showMiniMap, setShowMiniMap] = useState(false);
   const [nodeOverlays, setNodeOverlays] = useState<
@@ -119,13 +139,25 @@ function KnowledgeCanvasInner() {
   const initializedKeyRef = useRef<string | null>(null);
   const lastLayoutNonceRef = useRef<number>(layoutNonce);
   const lastFocusNonceRef = useRef<number>(0);
+  const lastCommandNonceRef = useRef<number>(0);
 
   const rawNodes = graph?.nodes;
   const rawEdges = graph?.edges;
+  const collapsedNodeIds = graph?.collapsedNodeIds;
+
+  const visibleSubgraph = useMemo(() => {
+    if (!rawNodes || rawNodes.length === 0) {
+      return computeVisibleGraph([], [], []);
+    }
+    const effectiveCollapsed =
+      collapsedNodeIds ??
+      rawNodes.filter((n) => n.data.collapsed).map((n) => n.id);
+    return computeVisibleGraph(rawNodes, rawEdges ?? [], effectiveCollapsed);
+  }, [rawNodes, rawEdges, collapsedNodeIds]);
 
   const flowNodes = useMemo<AtlasFlowNode[]>(() => {
-    if (!rawNodes || rawNodes.length === 0) return [];
-    return rawNodes.map((node) => {
+    if (visibleSubgraph.nodes.length === 0) return [];
+    return visibleSubgraph.nodes.map((node) => {
       const overlay = nodeOverlays[node.id];
       const selected = node.id === selectedNodeId;
       if (!overlay && Boolean(node.selected) === selected) {
@@ -138,11 +170,11 @@ function KnowledgeCanvasInner() {
         selected,
       };
     });
-  }, [rawNodes, nodeOverlays, selectedNodeId]);
+  }, [visibleSubgraph.nodes, nodeOverlays, selectedNodeId]);
 
   const flowEdges = useMemo<AtlasFlowEdge[]>(
-    () => rawEdges ?? [],
-    [rawEdges],
+    () => visibleSubgraph.edges,
+    [visibleSubgraph.edges],
   );
 
   const pinnedCount = useMemo(() => {
@@ -228,32 +260,168 @@ function KnowledgeCanvasInner() {
     return () => window.cancelAnimationFrame(rafId);
   }, [canvasFocusTarget, getNode, getZoom, graph, setCenter]);
 
-  // Lightweight canvas keyboard parity (+, -, 0) without clashing with text inputs
+  // Imperative Canvas commands from Command Palette & Deep Drilldown
+  useEffect(() => {
+    if (!canvasCommand) return;
+    if (canvasCommand.nonce === lastCommandNonceRef.current) return;
+    lastCommandNonceRef.current = canvasCommand.nonce;
+
+    const rafId = window.requestAnimationFrame(() => {
+      if (canvasCommand.type === "fit") {
+        void fitView({
+          padding: 0.14,
+          duration: getMotionDuration(320),
+          maxZoom: 1.0,
+        });
+      } else if (canvasCommand.type === "zoom-tier" && canvasCommand.tier) {
+        const targetZoom = ZOOM_TIER_TARGET_ZOOM[canvasCommand.tier];
+        syncZoomTier(targetZoom, true);
+        void zoomTo(targetZoom, { duration: getMotionDuration(260) });
+      } else if (
+        canvasCommand.type === "fit-nodes" &&
+        canvasCommand.nodeIds &&
+        canvasCommand.nodeIds.length > 0
+      ) {
+        void fitView({
+          nodes: canvasCommand.nodeIds.map((id) => ({ id })),
+          padding: 0.24,
+          duration: getMotionDuration(320),
+          maxZoom: 1.12,
+        });
+      }
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [canvasCommand, fitView, syncZoomTier, zoomTo]);
+
+  // Full Canvas keyboard navigation: Arrows, Enter, Space, E, F, 0, +, -
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (rightPaneTab !== "canvas") return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
       if (document.querySelector("dialog[open]")) return;
 
-      if (event.key === "0") {
+      const key = event.key;
+
+      if (key === "0" || key === "f" || key === "F") {
         event.preventDefault();
         void fitView({
           padding: 0.14,
           duration: getMotionDuration(320),
           maxZoom: 1.0,
         });
-      } else if (event.key === "+" || event.key === "=") {
+        return;
+      }
+
+      if (key === "+" || key === "=") {
         event.preventDefault();
         void zoomIn({ duration: getMotionDuration(180) });
-      } else if (event.key === "-") {
+        return;
+      }
+
+      if (key === "-") {
         event.preventDefault();
         void zoomOut({ duration: getMotionDuration(180) });
+        return;
+      }
+
+      if (
+        key === "ArrowUp" ||
+        key === "ArrowDown" ||
+        key === "ArrowLeft" ||
+        key === "ArrowRight"
+      ) {
+        if (flowNodes.length === 0) return;
+        event.preventDefault();
+        const dirMap: Record<string, CanvasNavDirection> = {
+          ArrowUp: "up",
+          ArrowDown: "down",
+          ArrowLeft: "left",
+          ArrowRight: "right",
+        };
+        const nextId = findNextCanvasNode(
+          flowNodes,
+          flowEdges,
+          selectedNodeId,
+          dirMap[key],
+        );
+        if (nextId) {
+          selectNode(nextId);
+          const nextNode =
+            getNode(nextId) ?? flowNodes.find((n) => n.id === nextId);
+          if (nextNode) {
+            const dims = estimateNodeDimensions(nextNode);
+            const width = nextNode.measured?.width ?? dims.width;
+            const height = nextNode.measured?.height ?? dims.height;
+            void setCenter(
+              nextNode.position.x + width / 2,
+              nextNode.position.y + height / 2,
+              {
+                zoom: getZoom(),
+                duration: getMotionDuration(220),
+              },
+            );
+          }
+        }
+        return;
+      }
+
+      if (!selectedNodeId) return;
+      const selectedNode = flowNodes.find((n) => n.id === selectedNodeId);
+      if (!selectedNode) return;
+
+      // Avoid hijacking Enter / Space when focus is on an explicit button/link inside the page
+      const targetEl = event.target instanceof HTMLElement ? event.target : null;
+      const isControlFocused = Boolean(
+        targetEl?.closest("button, a[href], summary"),
+      );
+
+      if (key === "Enter" && !isControlFocused) {
+        event.preventDefault();
+        const primaryAnchor = selectedNode.data.anchors[0];
+        if (primaryAnchor) {
+          focusAnchorFromNode(selectedNode.id, primaryAnchor);
+        } else {
+          jumpToUnit(selectedNode.data.unitRange[0]);
+        }
+        return;
+      }
+
+      if (key === " " && !isControlFocused) {
+        if (visibleSubgraph.collapsibleNodeIds.has(selectedNode.id)) {
+          event.preventDefault();
+          toggleNodeCollapse(selectedNode.id);
+        }
+        return;
+      }
+
+      if ((key === "e" || key === "E") && !isControlFocused) {
+        event.preventDefault();
+        void expandNode(selectedNode.id);
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [fitView, zoomIn, zoomOut]);
+  }, [
+    rightPaneTab,
+    flowNodes,
+    flowEdges,
+    selectedNodeId,
+    visibleSubgraph.collapsibleNodeIds,
+    fitView,
+    zoomIn,
+    zoomOut,
+    selectNode,
+    getNode,
+    getZoom,
+    setCenter,
+    focusAnchorFromNode,
+    jumpToUnit,
+    toggleNodeCollapse,
+    expandNode,
+  ]);
 
   const handleNodesChange = useCallback<OnNodesChange<AtlasFlowNode>>(
     (changes) => {
@@ -480,8 +648,15 @@ function KnowledgeCanvasInner() {
             <span>{pinnedCount} đã ghim</span>
           </span>
         ) : null}
-        <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-border-hairline bg-surface-elevated px-2 py-1 font-mono text-[10.5px] tabular-nums text-text-tertiary">
-          <span>{flowNodes.length} nút</span>
+        <span
+          data-testid="canvas-node-count"
+          className="inline-flex items-center gap-1.5 rounded-[6px] border border-border-hairline bg-surface-elevated px-2 py-1 font-mono text-[10.5px] tabular-nums text-text-tertiary"
+        >
+          <span>
+            {visibleSubgraph.hiddenNodeIds.size > 0
+              ? `${flowNodes.length}/${rawNodes?.length ?? flowNodes.length} nút`
+              : `${flowNodes.length} nút`}
+          </span>
           <span aria-hidden="true">·</span>
           <span>{flowEdges.length} cạnh</span>
         </span>

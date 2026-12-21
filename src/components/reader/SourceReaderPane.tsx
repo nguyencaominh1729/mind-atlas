@@ -332,7 +332,7 @@ export function SourceReaderPane() {
               Đang khôi phục thư viện cục bộ từ IndexedDB…
             </span>
           </div>
-        ) : activeDocument && units.length > 0 && (activeDocument.format === "pptx" || activeBlob) ? (
+        ) : activeDocument && units.length > 0 ? (
           activeDocument.format === "pdf" && activeBlob ? (
             <PdfViewer
               key={activeDocument.id}
@@ -353,6 +353,7 @@ export function SourceReaderPane() {
               key={activeDocument.id}
               blob={activeBlob}
               units={units}
+              unitKind={activeDocument.format === "pdf" ? "pdf-page" : "pptx-slide"}
               zoom={zoom}
               activeUnitIndex={activeUnitIndex}
               scrollRequestNonce={navigationNonce}

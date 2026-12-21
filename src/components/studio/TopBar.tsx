@@ -1,16 +1,20 @@
 "use client";
 
 import {
+  ArrowDownUp,
   BookMarked,
   Check,
   ChevronDown,
   Compass,
+  FileCode2,
+  FileJson,
   FileText,
   Globe,
   KeyRound,
   PanelLeftClose,
   PanelLeftOpen,
   Presentation,
+  Search,
   Trash2,
   Upload,
   X,
@@ -23,11 +27,17 @@ import { useAtlasStore } from "@/store/useAtlasStore";
 interface TopBarProps {
   isReaderCollapsed: boolean;
   onToggleReader: () => void;
+  onTriggerImport: () => void;
 }
 
-export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
+export function TopBar({
+  isReaderCollapsed,
+  onToggleReader,
+  onTriggerImport,
+}: TopBarProps) {
   const documents = useAtlasStore((s) => s.documents);
   const activeDocument = useAtlasStore((s) => s.activeDocument);
+  const graph = useAtlasStore((s) => s.graph);
   const isDemoMode = useAtlasStore((s) => s.isDemoMode);
   const parseState = useAtlasStore((s) => s.parseState);
   const atlasLanguage = useAtlasStore((s) => s.atlasLanguage);
@@ -40,13 +50,24 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
   const deleteDocument = useAtlasStore((s) => s.deleteDocument);
   const setAtlasLanguage = useAtlasStore((s) => s.setAtlasLanguage);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
+  const setCommandPaletteOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
+  const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
+  const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const ioMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const ioTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const ioMenuListRef = useRef<HTMLDivElement | null>(null);
+
   const [menuOpen, setMenuOpen] = useState(false);
+  const [ioMenuOpen, setIoMenuOpen] = useState(false);
 
   const isParsing =
     parseState.status === "inspecting" || parseState.status === "parsing";
+  const hasExportableGraph = Boolean(
+    activeDocument && graph && graph.nodes.length > 0,
+  );
 
   // Close document switcher on outside click or Escape
   useEffect(() => {
@@ -72,6 +93,64 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
     };
   }, [menuOpen]);
 
+  // Close Export/Import menu on outside click, Escape, or Tab; support Arrow/Home/End navigation
+  useEffect(() => {
+    if (!ioMenuOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        ioMenuContainerRef.current &&
+        !ioMenuContainerRef.current.contains(event.target as Node)
+      ) {
+        setIoMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setIoMenuOpen(false);
+        ioTriggerRef.current?.focus();
+        return;
+      }
+
+      const menuEl = ioMenuListRef.current;
+      if (!menuEl) return;
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+
+      const items = Array.from(
+        menuEl.querySelectorAll<HTMLButtonElement>(
+          'button[role="menuitem"]:not(:disabled)',
+        ),
+      );
+      if (items.length === 0) return;
+
+      event.preventDefault();
+      const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      let nextIdx = 0;
+      if (event.key === "Home") {
+        nextIdx = 0;
+      } else if (event.key === "End") {
+        nextIdx = items.length - 1;
+      } else if (event.key === "ArrowDown") {
+        nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+      } else if (event.key === "ArrowUp") {
+        nextIdx =
+          currentIdx < 0
+            ? items.length - 1
+            : (currentIdx - 1 + items.length) % items.length;
+      }
+      items[nextIdx]?.focus();
+    };
+
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [ioMenuOpen]);
+
   const progressCurrent = parseState.progress?.current ?? 0;
   const progressTotal = Math.max(1, parseState.progress?.total ?? 1);
 
@@ -86,8 +165,11 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
           <span className="text-[13px] font-semibold tracking-[-0.01em] text-text-primary">
             MindAtlas
           </span>
-          <span className="hidden rounded-[4px] border border-border-hairline bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary xl:inline-block">
-            STAGE 3
+          <span
+            data-testid="topbar-version-badge"
+            className="hidden rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber sm:inline-block"
+          >
+            V1.0
           </span>
         </div>
 
@@ -325,6 +407,126 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
             </button>
           </div>
         ) : null}
+
+        {/* Command Palette Trigger (⌘K / Ctrl+K) */}
+        <button
+          type="button"
+          data-testid="topbar-command-btn"
+          onClick={() => setCommandPaletteOpen(true)}
+          aria-label="Mở Command Palette tìm kiếm nút tri thức và lệnh nhanh (Ctrl+K)"
+          title="Command Palette (⌘K / Ctrl+K)"
+          className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
+        >
+          <Search className="h-3.5 w-3.5 text-text-tertiary" strokeWidth={1.5} aria-hidden="true" />
+          <span className="hidden lg:inline">Tìm nhanh</span>
+          <kbd className="rounded-[4px] border border-border-hairline bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-text-tertiary">
+            ⌘K
+          </kbd>
+        </button>
+
+        {/* Export / Import Workspace Menu */}
+        <div ref={ioMenuContainerRef} className="relative">
+          <button
+            ref={ioTriggerRef}
+            type="button"
+            data-testid="topbar-io-btn"
+            aria-haspopup="menu"
+            aria-expanded={ioMenuOpen}
+            aria-label="Mở menu Xuất và Nhập workspace"
+            onClick={() => setIoMenuOpen((prev) => !prev)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" && !ioMenuOpen) {
+                e.preventDefault();
+                setIoMenuOpen(true);
+                window.requestAnimationFrame(() => {
+                  const first = ioMenuListRef.current?.querySelector<HTMLButtonElement>(
+                    'button[role="menuitem"]:not(:disabled)',
+                  );
+                  first?.focus();
+                });
+              }
+            }}
+            className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[12px] font-medium transition-colors duration-100 ${
+              ioMenuOpen
+                ? "border-border-accent bg-accent-amber-soft text-accent-amber"
+                : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
+            }`}
+          >
+            <ArrowDownUp className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <span className="hidden xl:inline">Xuất / Nhập</span>
+            <ChevronDown className="h-3 w-3 text-text-tertiary" strokeWidth={1.5} aria-hidden="true" />
+          </button>
+
+          {ioMenuOpen ? (
+            <div
+              ref={ioMenuListRef}
+              role="menu"
+              aria-label="Tùy chọn xuất và nhập bản đồ tri thức"
+              className="absolute right-0 top-9 z-40 w-64 rounded-[8px] border border-border-default bg-surface-overlay p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.5)]"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-export-json"
+                disabled={!hasExportableGraph}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  exportWorkspaceJson();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <FileJson className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Export .mindatlas.json</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Sao lưu đầy đủ vị trí &amp; nhánh gập
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-export-md"
+                disabled={!hasExportableGraph}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  exportWorkspaceMarkdown();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Export Markdown (.md)</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Dàn ý phân cấp + trích dẫn [p./sl.]
+                  </div>
+                </div>
+              </button>
+
+              <hr aria-hidden="true" className="my-1 border-border-hairline" />
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-import-json"
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  onTriggerImport();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle"
+              >
+                <Upload className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Import .mindatlas.json</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Khôi phục bản đồ từ tệp sao lưu
+                  </div>
+                </div>
+              </button>
+            </div>
+          ) : null}
+        </div>
 
         {/* Instant Demo Quick Load Button */}
         <button

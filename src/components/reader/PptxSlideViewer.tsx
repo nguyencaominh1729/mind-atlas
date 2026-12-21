@@ -4,11 +4,12 @@ import { ChevronRight, Image as ImageIcon, StickyNote } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnchorHighlightOverlay } from "@/components/reader/AnchorHighlightOverlay";
 import { createPptxMediaSession } from "@/lib/parsers/pptx-parser";
-import type { DocumentUnit, SourceAnchor } from "@/types/atlas";
+import type { DocumentUnit, SourceAnchor, SourceUnitKind } from "@/types/atlas";
 
 interface PptxSlideViewerProps {
   blob?: Blob | null;
   units: DocumentUnit[];
+  unitKind?: SourceUnitKind;
   zoom: number;
   activeUnitIndex: number;
   scrollRequestNonce: number;
@@ -21,6 +22,7 @@ interface PptxSlideViewerProps {
 export function PptxSlideViewer({
   blob,
   units,
+  unitKind = "pptx-slide",
   zoom,
   activeUnitIndex,
   scrollRequestNonce,
@@ -149,7 +151,7 @@ export function PptxSlideViewer({
   }, [activeUnitIndex, scrollRequestNonce]);
 
   useEffect(() => {
-    if (!activeAnchor || activeAnchor.unitKind !== "pptx-slide") return;
+    if (!activeAnchor || activeAnchor.unitKind !== unitKind) return;
     const container = scrollContainerRef.current;
     const target = slideElementsRef.current.get(activeAnchor.unitIndex);
     if (!container || !target) return;
@@ -166,7 +168,7 @@ export function PptxSlideViewer({
       top: Math.max(0, targetTop),
       behavior: reducedMotion ? "auto" : "smooth",
     });
-  }, [activeAnchor, anchorPulseNonce]);
+  }, [activeAnchor, anchorPulseNonce, unitKind]);
 
   const slideWidth = Math.max(260, Math.round(Math.min(containerWidth, 880) * zoom));
 
@@ -179,7 +181,7 @@ export function PptxSlideViewer({
         {units.map((unit) => {
           const hasAnchor =
             activeAnchor !== null &&
-            activeAnchor.unitKind === "pptx-slide" &&
+            activeAnchor.unitKind === unitKind &&
             activeAnchor.unitIndex === unit.unitIndex;
 
           return (
@@ -198,7 +200,8 @@ export function PptxSlideViewer({
             >
               <div className="flex items-center justify-between px-0.5">
                 <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary tabular-nums">
-                  SLIDE {String(unit.unitIndex).padStart(2, "0")}
+                  {unitKind === "pdf-page" ? "PAGE" : "SLIDE"}{" "}
+                  {String(unit.unitIndex).padStart(2, "0")}
                 </span>
                 <span className="max-w-[75%] truncate text-[11px] text-text-tertiary">
                   {unit.heading ?? `${unit.spans.length} khối văn bản`}

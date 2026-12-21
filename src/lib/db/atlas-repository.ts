@@ -237,6 +237,41 @@ export async function saveGraph(graph: AtlasGraphRecord): Promise<void> {
   await db.graphs.put(valid);
 }
 
+/**
+ * Atomically persists an imported `.mindatlas.json` workspace (metadata, text/span
+ * units, and full graph with positions/pins/viewport/collapsedNodeIds) without
+ * requiring the original binary PDF/PPTX blob.
+ */
+export async function saveImportedWorkspace(
+  doc: AtlasDocument,
+  units: DocumentUnit[],
+  graph: AtlasGraphRecord,
+): Promise<void> {
+  const validDoc = atlasDocumentSchema.parse(doc);
+  const validUnits: StoredDocumentUnit[] = units.map((unit) => ({
+    ...documentUnitSchema.parse(unit),
+    documentId: validDoc.id,
+  }));
+  const validGraph = atlasGraphRecordSchema.parse({
+    ...graph,
+    documentId: validDoc.id,
+  });
+
+  const db = getAtlasDb();
+  await db.transaction(
+    "rw",
+    [db.documents, db.documentUnits, db.graphs],
+    async () => {
+      await db.documents.put(validDoc);
+      await db.documentUnits.where("documentId").equals(validDoc.id).delete();
+      if (validUnits.length > 0) {
+        await db.documentUnits.bulkPut(validUnits);
+      }
+      await db.graphs.put(validGraph);
+    },
+  );
+}
+
 export async function touchDocument(documentId: string): Promise<void> {
   const db = getAtlasDb();
   await db.documents.update(documentId, { updatedAt: Date.now() });

@@ -9,6 +9,7 @@ import {
   Crosshair,
   Database,
   GitBranch,
+  GitBranchPlus,
   HelpCircle,
   KeyRound,
   Layers,
@@ -196,6 +197,8 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
   const hasByokKey = useAtlasStore((s) => s.hasByokKey);
 
   const generateAtlas = useAtlasStore((s) => s.generateAtlas);
+  const expandNode = useAtlasStore((s) => s.expandNode);
+  const expandingNodeId = useAtlasStore((s) => s.expandingNodeId);
   const stopSynthesis = useAtlasStore((s) => s.stopSynthesis);
   const clearSynthesisError = useAtlasStore((s) => s.clearSynthesisError);
   const focusAnchor = useAtlasStore((s) => s.focusAnchor);
@@ -894,47 +897,69 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                         </blockquote>
                       ) : null}
 
-                      {/* Footer: Tags + Cross-links + Verified Anchor Status */}
-                      {data.tags.length > 0 || semanticEdges.length > 0 || data.anchors.length > 0 ? (
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {data.tags.map((tag) => (
-                              <span
-                                key={tag}
-                                className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary"
-                              >
-                                #{tag}
-                              </span>
-                            ))}
+                      {/* Footer: Tags + Cross-links + Expand + Verified Anchor Status */}
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {data.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
 
-                            {semanticEdges.map((edge) => {
-                              const relation = edge.data?.relation ?? "references";
-                              const meta = RELATION_META[relation];
-                              const targetTitle =
-                                nodeTitleById.get(edge.target) ?? edge.target;
-                              return (
-                                <button
-                                  key={edge.id}
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    scrollToNodeCard(edge.target);
-                                  }}
-                                  className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] transition-opacity hover:opacity-90 ${meta.className}`}
-                                >
-                                  <span>{edge.data?.label ?? meta.label}</span>
-                                  <ArrowUpRight
-                                    className="h-2.5 w-2.5"
-                                    strokeWidth={1.5}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="max-w-[140px] truncate font-sans text-[10.5px] normal-case">
-                                    {targetTitle}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                          {semanticEdges.map((edge) => {
+                            const relation = edge.data?.relation ?? "references";
+                            const meta = RELATION_META[relation];
+                            const targetTitle =
+                              nodeTitleById.get(edge.target) ?? edge.target;
+                            return (
+                              <button
+                                key={edge.id}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  scrollToNodeCard(edge.target);
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] transition-opacity hover:opacity-90 ${meta.className}`}
+                              >
+                                <span>{edge.data?.label ?? meta.label}</span>
+                                <ArrowUpRight
+                                  className="h-2.5 w-2.5"
+                                  strokeWidth={1.5}
+                                  aria-hidden="true"
+                                />
+                                <span className="max-w-[140px] truncate font-sans text-[10.5px] normal-case">
+                                  {targetTitle}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isStreaming}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void expandNode(node.id);
+                            }}
+                            aria-label={`Đào sâu nút "${data.title}"`}
+                            className="inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border border-border-default bg-surface-base px-2 py-0.5 font-mono text-[10px] font-medium text-text-secondary transition-colors hover:border-border-accent hover:text-accent-amber disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <GitBranchPlus
+                              className="h-3 w-3"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {expandingNodeId === node.id
+                                ? "Đang đào sâu…"
+                                : "Đào sâu"}
+                            </span>
+                          </button>
 
                           {data.anchors.length > 0 ? (
                             <span className="inline-flex items-center gap-1 font-mono text-[10px] text-status-success">
@@ -947,7 +972,7 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                             </span>
                           ) : null}
                         </div>
-                      ) : null}
+                      </div>
                     </motion.article>
                   );
                 })}

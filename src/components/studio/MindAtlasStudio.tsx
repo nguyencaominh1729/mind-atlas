@@ -2,9 +2,10 @@
 
 import { MotionConfig } from "framer-motion";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { ByokSettingsModal } from "@/components/studio/ByokSettingsModal";
+import { CommandPalette } from "@/components/studio/CommandPalette";
 import { SplitWorkspace } from "@/components/studio/SplitWorkspace";
 import { TopBar } from "@/components/studio/TopBar";
 import { useAtlasStore } from "@/store/useAtlasStore";
@@ -23,10 +24,14 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export default function MindAtlasStudio() {
   const hydrateWorkspace = useAtlasStore((s) => s.hydrateWorkspace);
   const clearActiveAnchor = useAtlasStore((s) => s.clearActiveAnchor);
+  const setCommandPaletteOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
+  const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
+  const importWorkspaceJson = useAtlasStore((s) => s.importWorkspaceJson);
   const notice = useAtlasStore((s) => s.notice);
   const clearNotice = useAtlasStore((s) => s.clearNotice);
 
   const readerPanelRef = usePanelRef();
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const [isReaderCollapsed, setIsReaderCollapsed] = useState(false);
 
   // Restore last active document & units from IndexedDB on initial mount / F5
@@ -46,11 +51,26 @@ export default function MindAtlasStudio() {
     }
   }, [readerPanelRef]);
 
+  const triggerImportJson = useCallback(() => {
+    importInputRef.current?.click();
+  }, []);
+
   // Studio keyboard shortcuts per docs/DESIGN.md Section 6.3
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        const state = useAtlasStore.getState();
+        if (state.byokModalOpen) {
+          setByokModalOpen(false);
+        }
+        setCommandPaletteOpen(!state.commandPaletteOpen);
+        return;
+      }
+
       if (event.key === "[" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (isEditableTarget(event.target)) return;
+        if (document.querySelector("dialog[open]")) return;
         event.preventDefault();
         toggleReaderPane();
         return;
@@ -63,7 +83,7 @@ export default function MindAtlasStudio() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleReaderPane, clearActiveAnchor]);
+  }, [toggleReaderPane, clearActiveAnchor, setCommandPaletteOpen, setByokModalOpen]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -71,6 +91,7 @@ export default function MindAtlasStudio() {
         <TopBar
           isReaderCollapsed={isReaderCollapsed}
           onToggleReader={toggleReaderPane}
+          onTriggerImport={triggerImportJson}
         />
 
         <SplitWorkspace
@@ -79,6 +100,27 @@ export default function MindAtlasStudio() {
         />
 
         <ByokSettingsModal />
+        <CommandPalette
+          onToggleReader={toggleReaderPane}
+          onTriggerImport={triggerImportJson}
+        />
+
+        {/* Shared hidden input for `.mindatlas.json` backup import */}
+        <input
+          ref={importInputRef}
+          id="studio-import-json-input"
+          data-testid="import-json-input"
+          type="file"
+          accept=".json,.mindatlas.json,application/json"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              void importWorkspaceJson(file);
+            }
+            e.target.value = "";
+          }}
+        />
 
         {/* Centralized polite live region for parse/storage feedback */}
         <div

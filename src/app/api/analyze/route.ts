@@ -12,7 +12,7 @@ import { buildAnalyzePrompts } from "@/lib/ai/prompts";
 import {
   analyzeRequestSchema,
   atlasSynthesisBatchSchema,
-  resolveGeminiModelId,
+  resolveAuthorizedGeminiModelId,
 } from "@/lib/ai/schemas";
 
 // Next.js 16 `cacheComponents: true` enforces the default Node.js runtime for
@@ -25,15 +25,17 @@ const ERROR_JSON_HEADERS: Readonly<Record<string, string>> = {
   "X-Content-Type-Options": "nosniff",
 };
 
-function resolveGeminiApiKey(request: Request): string | null {
+function resolveGeminiAuth(
+  request: Request,
+): { apiKey: string; isByok: boolean } | null {
   const byokHeader = request.headers.get("x-gemini-api-key")?.trim();
   if (byokHeader && byokHeader.length > 0) {
-    return byokHeader;
+    return { apiKey: byokHeader, isByok: true };
   }
 
   const serverFallback = process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
   if (serverFallback && serverFallback.length > 0) {
-    return serverFallback;
+    return { apiKey: serverFallback, isByok: false };
   }
 
   return null;
@@ -41,8 +43,8 @@ function resolveGeminiApiKey(request: Request): string | null {
 
 export async function POST(request: Request): Promise<Response> {
   // 1) BYOK-first authentication check — never log or persist the key
-  const apiKey = resolveGeminiApiKey(request);
-  if (!apiKey) {
+  const auth = resolveGeminiAuth(request);
+  if (!auth) {
     return new Response(
       JSON.stringify({
         type: "error",
@@ -90,11 +92,12 @@ export async function POST(request: Request): Promise<Response> {
   // 4) Stream flat structured output over NDJSON via ai@7 + @ai-sdk/google@4
   try {
     const { system, prompt } = buildAnalyzePrompts(parsed.data);
-    const modelId = resolveGeminiModelId(
-      request.headers.get("x-gemini-model"),
-      process.env.GEMINI_MODEL_ID,
-    );
-    const googleProvider = createGoogle({ apiKey });
+    const modelId = resolveAuthorizedGeminiModelId({
+      isByok: auth.isByok,
+      headerModel: request.headers.get("x-gemini-model"),
+      envModel: process.env.GEMINI_MODEL_ID,
+    });
+    const googleProvider = createGoogle({ apiKey: auth.apiKey });
     const model = googleProvider(modelId);
 
     // Gemini 3.x uses thinkingLevel (never legacy thinkingBudget) and default sampling
@@ -128,7 +131,7 @@ export async function POST(request: Request): Promise<Response> {
       },
       {
         signal: request.signal,
-        apiKey,
+        apiKey: auth.apiKey,
         getStreamError: () => capturedStreamError,
       },
     );
@@ -140,7 +143,7 @@ export async function POST(request: Request): Promise<Response> {
   } catch (error) {
     const sanitized = sanitizeAnalyzeError(error, {
       signal: request.signal,
-      apiKey,
+      apiKey: auth.apiKey,
     });
     return new Response(
       JSON.stringify({

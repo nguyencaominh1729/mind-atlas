@@ -22,6 +22,7 @@ export {
   loadMostRecentWorkspace,
   saveDocumentBundle,
   saveGraph,
+  saveImportedWorkspace,
   setLastActiveDocumentId,
   touchDocument,
   type RestoredWorkspace,

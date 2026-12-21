@@ -15,6 +15,7 @@ import {
   streamAtlasAnalysis,
 } from "@/lib/ai/client-stream";
 import { buildAtlasGraphFromSynthesis } from "@/lib/ai/graph-mapper";
+import { mergeExpandedSubgraph } from "@/lib/ai/graph-merge";
 import {
   analyzeRequestSchema,
   type AnalyzeErrorCode,
@@ -36,6 +37,7 @@ import {
   loadMostRecentWorkspace,
   saveDocumentBundle,
   saveGraph,
+  saveImportedWorkspace,
   setLastActiveDocumentId,
   touchDocument,
 } from "@/lib/db";
@@ -44,11 +46,23 @@ import {
   INSTANT_DEMO_DOCUMENT_ID,
 } from "@/lib/demo/instant-demo";
 import {
+  buildExportFileName,
+  exportAtlasToMarkdown,
+  MAX_IMPORT_JSON_BYTES,
+  parseAtlasBackupJson,
+  serializeAtlasBackup,
+} from "@/lib/io/export-import";
+import {
   computeAtlasLayout,
   createDebouncedLayoutScheduler,
   LAYOUT_STREAM_DEBOUNCE_MS,
 } from "@/lib/layout/elk-layout";
 import { resolveZoomTier, type ZoomTier } from "@/lib/layout/semantic-zoom";
+import {
+  collectHierarchyAncestors,
+  computeVisibleGraph,
+  toggleCollapsedNodeId,
+} from "@/lib/layout/subtree";
 import { inspectPdfMetadata, parsePdfDocument } from "@/lib/parsers/pdf-parser";
 import { inspectPptxMetadata, parsePptxDocument } from "@/lib/parsers/pptx-parser";
 import type {
@@ -136,6 +150,13 @@ export interface CanvasFocusTarget {
   nonce: number;
 }
 
+export interface CanvasCommand {
+  type: "fit" | "zoom-tier" | "fit-nodes";
+  tier?: ZoomTier;
+  nodeIds?: string[];
+  nonce: number;
+}
+
 export interface RelayoutOptions {
   resetPinned?: boolean;
   direction?: "RIGHT" | "DOWN";
@@ -148,6 +169,8 @@ interface AtlasStoreState {
   activeBlob: Blob | null;
   units: DocumentUnit[];
   graph: AtlasGraphRecord | null;
+  collapsibleNodeIds: Record<string, true>;
+  hiddenCountByParent: Record<string, number>;
   isDemoMode: boolean;
   isHydrating: boolean;
   isLayouting: boolean;
@@ -156,8 +179,10 @@ interface AtlasStoreState {
   rightPaneTab: StudioRightTab;
   zoomTier: ZoomTier;
   canvasFocusTarget: CanvasFocusTarget | null;
+  canvasCommand: CanvasCommand | null;
   parseState: ParseState;
   synthesisState: SynthesisState;
+  expandingNodeId: string | null;
   softLimitPrompt: SoftLimitPrompt | null;
   activeUnitIndex: number;
   navigationNonce: number;
@@ -168,6 +193,7 @@ interface AtlasStoreState {
   hasByokKey: boolean;
   maskedByokKey: string | null;
   byokModalOpen: boolean;
+  commandPaletteOpen: boolean;
   notice: StudioNotice | null;
 
   hydrateWorkspace: () => Promise<void>;
@@ -180,6 +206,8 @@ interface AtlasStoreState {
   deleteDocument: (documentId: string) => Promise<void>;
   setRightPaneTab: (tab: StudioRightTab) => void;
   syncZoomTier: (zoom: number, resetHysteresis?: boolean) => void;
+  requestCanvasFit: () => void;
+  requestCanvasZoomTier: (tier: ZoomTier) => void;
   setActiveUnitIndex: (unitIndex: number) => void;
   jumpToUnit: (unitIndex: number) => void;
   focusAnchor: (anchor: SourceAnchor) => void;
@@ -187,14 +215,20 @@ interface AtlasStoreState {
   focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => void;
   clearActiveAnchor: () => void;
   selectNode: (nodeId: string | null) => void;
+  toggleNodeCollapse: (nodeId: string) => void;
   pinNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
   updateCanvasViewport: (viewport: AtlasViewport) => void;
   relayoutGraph: (options?: RelayoutOptions) => Promise<void>;
   setAtlasLanguage: (language: AtlasLanguage) => void;
   setByokModalOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   saveByokKey: (apiKey: string) => void;
   removeByokKey: () => void;
   generateAtlas: (options?: GenerateAtlasOptions) => Promise<void>;
+  expandNode: (focusNodeId: string) => Promise<void>;
+  exportWorkspaceJson: () => boolean;
+  exportWorkspaceMarkdown: () => boolean;
+  importWorkspaceJson: (file: File) => Promise<boolean>;
   stopSynthesis: () => void;
   clearSynthesisError: () => void;
   clearNotice: () => void;
@@ -211,7 +245,68 @@ function cancelPendingGraphPersist(): void {
   }
 }
 
+function extractCollapsedNodeIds(graph: AtlasGraphRecord | null): string[] {
+  if (!graph) return [];
+  if (Array.isArray(graph.collapsedNodeIds)) {
+    return Array.from(new Set(graph.collapsedNodeIds));
+  }
+  const inferred: string[] = [];
+  for (const node of graph.nodes) {
+    if (node.data.collapsed) inferred.push(node.id);
+  }
+  return inferred;
+}
+
+function deriveSubtreeMeta(graph: AtlasGraphRecord | null): {
+  collapsibleNodeIds: Record<string, true>;
+  hiddenCountByParent: Record<string, number>;
+} {
+  if (!graph || graph.nodes.length === 0) {
+    return { collapsibleNodeIds: {}, hiddenCountByParent: {} };
+  }
+  const visible = computeVisibleGraph(
+    graph.nodes,
+    graph.edges,
+    extractCollapsedNodeIds(graph),
+  );
+  const collapsibleNodeIds: Record<string, true> = {};
+  for (const id of visible.collapsibleNodeIds) {
+    collapsibleNodeIds[id] = true;
+  }
+  const hiddenCountByParent: Record<string, number> = {};
+  for (const [parentId, count] of visible.hiddenCountByParent.entries()) {
+    hiddenCountByParent[parentId] = count;
+  }
+  return { collapsibleNodeIds, hiddenCountByParent };
+}
+
+function triggerBrowserDownload(
+  content: string,
+  fileName: string,
+  mimeType: string,
+): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1500);
+}
+
 function sanitizeGraphForStorage(graph: AtlasGraphRecord): AtlasGraphRecord {
+  const validNodeIds = new Set(graph.nodes.map((n) => n.id));
+  const collapsedNodeIds = extractCollapsedNodeIds(graph).filter((id) =>
+    validNodeIds.has(id),
+  );
+  const collapsedSet = new Set(collapsedNodeIds);
+
   return {
     documentId: graph.documentId,
     version: Math.max(1, Math.round(graph.version)),
@@ -222,7 +317,10 @@ function sanitizeGraphForStorage(graph: AtlasGraphRecord): AtlasGraphRecord {
         x: Number.isFinite(node.position.x) ? Math.round(node.position.x) : 0,
         y: Number.isFinite(node.position.y) ? Math.round(node.position.y) : 0,
       },
-      data: node.data,
+      data: {
+        ...node.data,
+        collapsed: collapsedSet.has(node.id),
+      },
     })),
     edges: graph.edges.map((edge) => ({
       id: edge.id,
@@ -239,6 +337,7 @@ function sanitizeGraphForStorage(graph: AtlasGraphRecord): AtlasGraphRecord {
           ? Math.round(graph.viewport.zoom * 1000) / 1000
           : 0.85,
     },
+    collapsedNodeIds,
     updatedAt: Number.isFinite(graph.updatedAt) ? graph.updatedAt : Date.now(),
   };
 }
@@ -346,6 +445,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   activeBlob: null,
   units: [],
   graph: null,
+  collapsibleNodeIds: {},
+  hiddenCountByParent: {},
   isDemoMode: false,
   isHydrating: true,
   isLayouting: false,
@@ -354,8 +455,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   rightPaneTab: "canvas",
   zoomTier: "meso",
   canvasFocusTarget: null,
+  canvasCommand: null,
   parseState: { status: "idle", abortController: null },
   synthesisState: buildIdleSynthesisState(null),
+  expandingNodeId: null,
   softLimitPrompt: null,
   activeUnitIndex: 1,
   navigationNonce: 0,
@@ -366,6 +469,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   hasByokKey: false,
   maskedByokKey: null,
   byokModalOpen: false,
+  commandPaletteOpen: false,
   notice: null,
 
   hydrateWorkspace: async () => {
@@ -406,42 +510,58 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           };
         }
 
+        const normalizedDemoGraph: AtlasGraphRecord = {
+          ...demoGraph,
+          collapsedNodeIds: extractCollapsedNodeIds(demoGraph),
+        };
+
         set({
           documents: workspace.documents,
           activeDocumentId: demo.document.id,
           activeDocument: demo.document,
           activeBlob: null,
           units: demo.units,
-          graph: demoGraph,
+          graph: normalizedDemoGraph,
+          ...deriveSubtreeMeta(normalizedDemoGraph),
           isDemoMode: true,
           graphHasSavedViewport: hasSavedViewport,
-          zoomTier: resolveZoomTier(demoGraph.viewport.zoom),
+          zoomTier: resolveZoomTier(normalizedDemoGraph.viewport.zoom),
           activeUnitIndex: demo.units[0]?.unitIndex ?? 1,
           activeAnchor: null,
-          selectedNodeId: demoGraph.nodes[0]?.id ?? null,
-          synthesisState: buildIdleSynthesisState(demoGraph),
+          selectedNodeId: normalizedDemoGraph.nodes[0]?.id ?? null,
+          synthesisState: buildIdleSynthesisState(normalizedDemoGraph),
+          expandingNodeId: null,
           isHydrating: false,
         });
         return;
       }
 
       const firstUnit = workspace.units[0]?.unitIndex ?? 1;
+      const normalizedRestoredGraph = workspace.graph
+        ? {
+            ...workspace.graph,
+            collapsedNodeIds: extractCollapsedNodeIds(workspace.graph),
+          }
+        : null;
+
       set({
         documents: workspace.documents,
         activeDocumentId: workspace.activeDocument?.id ?? null,
         activeDocument: workspace.activeDocument,
         activeBlob: workspace.activeBlob,
         units: workspace.units,
-        graph: workspace.graph,
+        graph: normalizedRestoredGraph,
+        ...deriveSubtreeMeta(normalizedRestoredGraph),
         isDemoMode: false,
-        graphHasSavedViewport: Boolean(workspace.graph),
-        zoomTier: workspace.graph
-          ? resolveZoomTier(workspace.graph.viewport.zoom)
+        graphHasSavedViewport: Boolean(normalizedRestoredGraph),
+        zoomTier: normalizedRestoredGraph
+          ? resolveZoomTier(normalizedRestoredGraph.viewport.zoom)
           : "meso",
         activeUnitIndex: firstUnit,
         activeAnchor: null,
-        selectedNodeId: workspace.graph?.nodes[0]?.id ?? null,
-        synthesisState: buildIdleSynthesisState(workspace.graph),
+        selectedNodeId: normalizedRestoredGraph?.nodes[0]?.id ?? null,
+        synthesisState: buildIdleSynthesisState(normalizedRestoredGraph),
+        expandingNodeId: null,
         isHydrating: false,
       });
     } catch (error) {
@@ -481,23 +601,30 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       };
     }
 
+    const normalizedDemoGraph: AtlasGraphRecord = {
+      ...demoGraph,
+      collapsedNodeIds: extractCollapsedNodeIds(demoGraph),
+    };
+
     set((state) => ({
       activeDocumentId: demo.document.id,
       activeDocument: demo.document,
       activeBlob: null,
       units: demo.units,
-      graph: demoGraph,
+      graph: normalizedDemoGraph,
+      ...deriveSubtreeMeta(normalizedDemoGraph),
       isDemoMode: true,
       graphHasSavedViewport: hasSavedViewport,
       layoutNonce: hasSavedViewport ? state.layoutNonce : state.layoutNonce + 1,
-      zoomTier: resolveZoomTier(demoGraph.viewport.zoom),
+      zoomTier: resolveZoomTier(normalizedDemoGraph.viewport.zoom),
       softLimitPrompt: null,
       parseState: { status: "idle", abortController: null },
-      synthesisState: buildIdleSynthesisState(demoGraph),
+      synthesisState: buildIdleSynthesisState(normalizedDemoGraph),
+      expandingNodeId: null,
       activeUnitIndex: demo.units[0]?.unitIndex ?? 1,
       navigationNonce: state.navigationNonce + 1,
       activeAnchor: null,
-      selectedNodeId: demoGraph.nodes[0]?.id ?? null,
+      selectedNodeId: normalizedDemoGraph.nodes[0]?.id ?? null,
       notice: options?.silent
         ? state.notice
         : nextNotice(
@@ -559,23 +686,32 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ]);
         const freshDoc = documents.find((d) => d.id === existing.id) ?? existing;
 
+        const normalizedExistingGraph = existingGraph
+          ? {
+              ...existingGraph,
+              collapsedNodeIds: extractCollapsedNodeIds(existingGraph),
+            }
+          : null;
+
         set({
           documents,
           activeDocumentId: freshDoc.id,
           activeDocument: freshDoc,
           activeBlob: blob ?? null,
           units,
-          graph: existingGraph ?? null,
+          graph: normalizedExistingGraph,
+          ...deriveSubtreeMeta(normalizedExistingGraph),
           isDemoMode: false,
-          graphHasSavedViewport: Boolean(existingGraph),
-          zoomTier: existingGraph
-            ? resolveZoomTier(existingGraph.viewport.zoom)
+          graphHasSavedViewport: Boolean(normalizedExistingGraph),
+          zoomTier: normalizedExistingGraph
+            ? resolveZoomTier(normalizedExistingGraph.viewport.zoom)
             : "meso",
           activeUnitIndex: units[0]?.unitIndex ?? 1,
           activeAnchor: null,
-          selectedNodeId: existingGraph?.nodes[0]?.id ?? null,
+          selectedNodeId: normalizedExistingGraph?.nodes[0]?.id ?? null,
           parseState: { status: "idle", abortController: null },
-          synthesisState: buildIdleSynthesisState(existingGraph ?? null),
+          synthesisState: buildIdleSynthesisState(normalizedExistingGraph),
+          expandingNodeId: null,
           notice: nextNotice(
             "info",
             `Tệp "${freshDoc.fileName}" đã có sẵn trong IndexedDB (trùng SHA-256) — đã mở bản đã lưu.`,
@@ -700,23 +836,32 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       ]);
       const firstUnitIndex = parsed.units[0]?.unitIndex ?? 1;
 
+      const normalizedExistingGraph = existingGraph
+        ? {
+            ...existingGraph,
+            collapsedNodeIds: extractCollapsedNodeIds(existingGraph),
+          }
+        : null;
+
       set({
         documents,
         activeDocumentId: atlasDoc.id,
         activeDocument: atlasDoc,
         activeBlob: blob,
         units: parsed.units,
-        graph: existingGraph ?? null,
+        graph: normalizedExistingGraph,
+        ...deriveSubtreeMeta(normalizedExistingGraph),
         isDemoMode: false,
-        graphHasSavedViewport: Boolean(existingGraph),
-        zoomTier: existingGraph
-          ? resolveZoomTier(existingGraph.viewport.zoom)
+        graphHasSavedViewport: Boolean(normalizedExistingGraph),
+        zoomTier: normalizedExistingGraph
+          ? resolveZoomTier(normalizedExistingGraph.viewport.zoom)
           : "meso",
         activeUnitIndex: firstUnitIndex,
         activeAnchor: null,
-        selectedNodeId: existingGraph?.nodes[0]?.id ?? null,
+        selectedNodeId: normalizedExistingGraph?.nodes[0]?.id ?? null,
         parseState: { status: "idle", abortController: null },
-        synthesisState: buildIdleSynthesisState(existingGraph ?? null),
+        synthesisState: buildIdleSynthesisState(normalizedExistingGraph),
+        expandingNodeId: null,
         notice: nextNotice(
           "success",
           `Đã phân tích ${parsed.units.length} ${detected.format === "pdf" ? "trang" : "slide"} từ "${file.name}" và lưu cục bộ vào IndexedDB.`,
@@ -790,20 +935,26 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       ]);
       const freshDoc = documents.find((d) => d.id === documentId) ?? doc;
 
+      const normalizedGraph = graph
+        ? { ...graph, collapsedNodeIds: extractCollapsedNodeIds(graph) }
+        : null;
+
       set({
         documents,
         activeDocumentId: freshDoc.id,
         activeDocument: freshDoc,
         activeBlob: blob ?? null,
         units,
-        graph: graph ?? null,
+        graph: normalizedGraph,
+        ...deriveSubtreeMeta(normalizedGraph),
         isDemoMode: false,
-        graphHasSavedViewport: Boolean(graph),
-        zoomTier: graph ? resolveZoomTier(graph.viewport.zoom) : "meso",
+        graphHasSavedViewport: Boolean(normalizedGraph),
+        zoomTier: normalizedGraph ? resolveZoomTier(normalizedGraph.viewport.zoom) : "meso",
         activeUnitIndex: units[0]?.unitIndex ?? 1,
         activeAnchor: null,
-        selectedNodeId: graph?.nodes[0]?.id ?? null,
-        synthesisState: buildIdleSynthesisState(graph ?? null),
+        selectedNodeId: normalizedGraph?.nodes[0]?.id ?? null,
+        synthesisState: buildIdleSynthesisState(normalizedGraph),
+        expandingNodeId: null,
       });
     } catch (error) {
       const message =
@@ -832,20 +983,27 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             getDocumentUnits(nextDoc.id),
             getGraph(nextDoc.id),
           ]);
+          const normalizedNextGraph = graph
+            ? { ...graph, collapsedNodeIds: extractCollapsedNodeIds(graph) }
+            : null;
           set({
             documents: remaining,
             activeDocumentId: nextDoc.id,
             activeDocument: nextDoc,
             activeBlob: blob ?? null,
             units,
-            graph: graph ?? null,
+            graph: normalizedNextGraph,
+            ...deriveSubtreeMeta(normalizedNextGraph),
             isDemoMode: false,
-            graphHasSavedViewport: Boolean(graph),
-            zoomTier: graph ? resolveZoomTier(graph.viewport.zoom) : "meso",
+            graphHasSavedViewport: Boolean(normalizedNextGraph),
+            zoomTier: normalizedNextGraph
+              ? resolveZoomTier(normalizedNextGraph.viewport.zoom)
+              : "meso",
             activeUnitIndex: units[0]?.unitIndex ?? 1,
             activeAnchor: null,
-            selectedNodeId: graph?.nodes[0]?.id ?? null,
-            synthesisState: buildIdleSynthesisState(graph ?? null),
+            selectedNodeId: normalizedNextGraph?.nodes[0]?.id ?? null,
+            synthesisState: buildIdleSynthesisState(normalizedNextGraph),
+            expandingNodeId: null,
             notice: nextNotice(
               "info",
               `Đã xóa "${target?.fileName ?? documentId}" khỏi IndexedDB.`,
@@ -860,11 +1018,14 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             activeBlob: null,
             units: [],
             graph: null,
+            collapsibleNodeIds: {},
+            hiddenCountByParent: {},
             isDemoMode: false,
             activeUnitIndex: 1,
             activeAnchor: null,
             selectedNodeId: null,
             synthesisState: buildIdleSynthesisState(null),
+            expandingNodeId: null,
             notice: nextNotice(
               "info",
               `Đã xóa "${target?.fileName ?? documentId}" khỏi IndexedDB.`,
@@ -900,6 +1061,28 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       if (nextTier === state.zoomTier) return state;
       return { zoomTier: nextTier };
     });
+  },
+
+  requestCanvasFit: () => {
+    set((state) => ({
+      rightPaneTab: "canvas",
+      canvasCommand: {
+        type: "fit",
+        nonce: (state.canvasCommand?.nonce ?? 0) + 1,
+      },
+    }));
+  },
+
+  requestCanvasZoomTier: (tier: ZoomTier) => {
+    set((state) => ({
+      rightPaneTab: "canvas",
+      zoomTier: tier,
+      canvasCommand: {
+        type: "zoom-tier",
+        tier,
+        nonce: (state.canvasCommand?.nonce ?? 0) + 1,
+      },
+    }));
   },
 
   setActiveUnitIndex: (unitIndex: number) => {
@@ -949,7 +1132,41 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => {
+    const currentGraph = get().graph;
+    let updatedGraphForPersist: AtlasGraphRecord | null = null;
+
+    if (currentGraph) {
+      const currentCollapsed = extractCollapsedNodeIds(currentGraph);
+      if (currentCollapsed.length > 0) {
+        const ancestors = new Set(
+          collectHierarchyAncestors(currentGraph.edges, nodeId),
+        );
+        const nextCollapsed = currentCollapsed.filter((id) => !ancestors.has(id));
+        if (nextCollapsed.length !== currentCollapsed.length) {
+          const nextCollapsedSet = new Set(nextCollapsed);
+          updatedGraphForPersist = {
+            ...currentGraph,
+            collapsedNodeIds: nextCollapsed,
+            nodes: currentGraph.nodes.map((node) => ({
+              ...node,
+              data: {
+                ...node.data,
+                collapsed: nextCollapsedSet.has(node.id),
+              },
+            })),
+            updatedAt: Date.now(),
+          };
+        }
+      }
+    }
+
     set((state) => ({
+      ...(updatedGraphForPersist
+        ? {
+            graph: updatedGraphForPersist,
+            ...deriveSubtreeMeta(updatedGraphForPersist),
+          }
+        : {}),
       selectedNodeId: nodeId,
       rightPaneTab: "canvas",
       canvasFocusTarget: {
@@ -964,6 +1181,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           }
         : {}),
     }));
+
+    if (updatedGraphForPersist) {
+      persistGraphNow(updatedGraphForPersist);
+    }
   },
 
   clearActiveAnchor: () => {
@@ -972,6 +1193,57 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
 
   selectNode: (nodeId: string | null) => {
     set({ selectedNodeId: nodeId });
+  },
+
+  toggleNodeCollapse: (nodeId: string) => {
+    const current = get().graph;
+    if (!current || current.nodes.length === 0) return;
+
+    const currentCollapsed = extractCollapsedNodeIds(current);
+    const preview = computeVisibleGraph(
+      current.nodes,
+      current.edges,
+      currentCollapsed,
+    );
+    if (!preview.collapsibleNodeIds.has(nodeId)) return;
+
+    const nextCollapsed = toggleCollapsedNodeId(currentCollapsed, nodeId);
+    const nextCollapsedSet = new Set(nextCollapsed);
+    const updatedGraph: AtlasGraphRecord = {
+      ...current,
+      collapsedNodeIds: nextCollapsed,
+      nodes: current.nodes.map((node) =>
+        node.data.collapsed === nextCollapsedSet.has(node.id)
+          ? node
+          : {
+              ...node,
+              data: {
+                ...node.data,
+                collapsed: nextCollapsedSet.has(node.id),
+              },
+            },
+      ),
+      updatedAt: Date.now(),
+    };
+
+    const nextVisible = computeVisibleGraph(
+      updatedGraph.nodes,
+      updatedGraph.edges,
+      nextCollapsed,
+    );
+    const currentSelected = get().selectedNodeId;
+    const nextSelected =
+      currentSelected && nextVisible.hiddenNodeIds.has(currentSelected)
+        ? nodeId
+        : currentSelected;
+
+    set({
+      graph: updatedGraph,
+      ...deriveSubtreeMeta(updatedGraph),
+      selectedNodeId: nextSelected,
+    });
+
+    persistGraphNow(updatedGraph);
   },
 
   pinNodePosition: (nodeId: string, position: { x: number; y: number }) => {
@@ -1106,6 +1378,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     set({ byokModalOpen: open });
   },
 
+  setCommandPaletteOpen: (open: boolean) => {
+    set({ commandPaletteOpen: open });
+  },
+
   saveByokKey: (apiKey: string) => {
     const trimmed = apiKey.trim();
     if (!trimmed) {
@@ -1142,6 +1418,11 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   generateAtlas: async (options?: GenerateAtlasOptions) => {
+    if (options?.mode === "expand" && options.focusNodeId) {
+      await get().expandNode(options.focusNodeId);
+      return;
+    }
+
     const { activeDocument, units, atlasLanguage, graph: previousGraph, isDemoMode } =
       get();
 
@@ -1332,15 +1613,18 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
                 ? state.graph.nodes
                 : undefined,
             );
+            const nextPartialGraph: AtlasGraphRecord = {
+              ...partialGraph,
+              nodes: mergedNodes,
+              viewport:
+                state.graph?.documentId === activeDocument.id
+                  ? state.graph.viewport
+                  : partialGraph.viewport,
+              collapsedNodeIds: [],
+            };
             return {
-              graph: {
-                ...partialGraph,
-                nodes: mergedNodes,
-                viewport:
-                  state.graph?.documentId === activeDocument.id
-                    ? state.graph.viewport
-                    : partialGraph.viewport,
-              },
+              graph: nextPartialGraph,
+              ...deriveSubtreeMeta(nextPartialGraph),
               synthesisState: {
                 ...state.synthesisState,
                 status: "streaming",
@@ -1390,6 +1674,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       const finalGraph: AtlasGraphRecord = {
         ...rawFinalGraph,
         nodes: finalLayout.nodes,
+        collapsedNodeIds: [],
       };
 
       // Persist synthesized graph into Dexie `graphs` table for F5 persistence
@@ -1400,9 +1685,11 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       const groundedCount = countGroundedAnchors(finalGraph);
       set((state) => ({
         graph: finalGraph,
+        ...deriveSubtreeMeta(finalGraph),
         graphHasSavedViewport: false,
         layoutNonce: state.layoutNonce + 1,
         selectedNodeId: finalGraph.nodes[0]?.id ?? null,
+        expandingNodeId: null,
         synthesisState: {
           status: "complete",
           mode,
@@ -1431,6 +1718,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         const currentGraph = receivedAnyPartial ? get().graph : previousGraph;
         set({
           graph: currentGraph,
+          ...deriveSubtreeMeta(currentGraph),
+          expandingNodeId: null,
           synthesisState: {
             status: "cancelled",
             mode,
@@ -1457,6 +1746,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       const restoredGraph = receivedAnyPartial ? get().graph : previousGraph;
       set({
         graph: restoredGraph,
+        ...deriveSubtreeMeta(restoredGraph),
+        expandingNodeId: null,
         synthesisState: {
           status: "error",
           mode,
@@ -1472,6 +1763,527 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         },
         notice: nextNotice("error", errorMessage),
       });
+    }
+  },
+
+  expandNode: async (focusNodeId: string) => {
+    const { activeDocument, units, atlasLanguage, graph: baseGraph } = get();
+
+    if (!activeDocument || units.length === 0 || !baseGraph || baseGraph.nodes.length === 0) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Cần có tài liệu và đồ thị hiện tại trước khi đào sâu nút tri thức.",
+        ),
+      });
+      return;
+    }
+
+    const focusNode = baseGraph.nodes.find((n) => n.id === focusNodeId);
+    if (!focusNode) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Không tìm thấy nút mục tiêu trong bản đồ hiện tại.",
+        ),
+      });
+      return;
+    }
+
+    // Cancel any existing stream cleanly before starting drilldown
+    get().synthesisState.abortController?.abort();
+
+    const abortController = new AbortController();
+    const startedAt = Date.now();
+    const minUnitIdx = units[0]?.unitIndex ?? 1;
+    const maxUnitIdx = units[units.length - 1]?.unitIndex ?? minUnitIdx;
+    const expandedRange: [number, number] = [
+      Math.max(minUnitIdx, focusNode.data.unitRange[0] - 1),
+      Math.min(maxUnitIdx, focusNode.data.unitRange[1] + 1),
+    ];
+
+    let chunkCount = 0;
+
+    try {
+      let chunked = chunkDocumentUnits(units, {
+        format: activeDocument.format,
+        outline: activeDocument.outline,
+        unitRange: expandedRange,
+      });
+      if (chunked.selectedUnits.length === 0) {
+        chunked = chunkDocumentUnits(units, {
+          format: activeDocument.format,
+          outline: activeDocument.outline,
+        });
+      }
+
+      if (chunked.selectedUnits.length === 0) {
+        const emptyMsg =
+          "Không có đủ văn bản nguồn quanh nút này để thực hiện đào sâu.";
+        set({
+          expandingNodeId: null,
+          synthesisState: {
+            ...buildIdleSynthesisState(baseGraph),
+            status: "error",
+            mode: "expand",
+            errorCode: "INVALID_REQUEST",
+            errorMessage: emptyMsg,
+          },
+          notice: nextNotice("error", emptyMsg),
+        });
+        return;
+      }
+
+      chunkCount = chunked.chunks.length;
+
+      const parsedPayload = analyzeRequestSchema.safeParse({
+        documentId: activeDocument.id,
+        documentTitle: activeDocument.title,
+        format: activeDocument.format,
+        mode: "expand",
+        language: atlasLanguage,
+        detectedLanguage: activeDocument.language,
+        unitRange: chunked.appliedUnitRange ?? undefined,
+        outline: activeDocument.outline,
+        units: chunked.selectedUnits,
+        focusNode: {
+          nodeId: focusNode.id,
+          title: focusNode.data.title,
+          summary: focusNode.data.summary,
+          unitRange: focusNode.data.unitRange,
+        },
+      });
+
+      if (!parsedPayload.success) {
+        const msg =
+          parsedPayload.error.issues[0]?.message ??
+          "Yêu cầu đào sâu không đạt chuẩn kiểm tra.";
+        set({
+          expandingNodeId: null,
+          synthesisState: {
+            ...buildIdleSynthesisState(baseGraph),
+            status: "error",
+            mode: "expand",
+            chunkCount,
+            errorCode: "INVALID_REQUEST",
+            errorMessage: msg,
+          },
+          notice: nextNotice("error", msg),
+        });
+        return;
+      }
+
+      set({
+        expandingNodeId: focusNodeId,
+        selectedNodeId: focusNodeId,
+        synthesisState: {
+          status: "streaming",
+          mode: "expand",
+          startedAt,
+          elapsedMs: 0,
+          nodeCount: baseGraph.nodes.length,
+          edgeCount: baseGraph.edges.length,
+          groundedAnchorCount: countGroundedAnchors(baseGraph),
+          chunkCount,
+          abortController,
+        },
+      });
+
+      const apiKey = getStoredGeminiApiKey();
+      const layoutScheduler = createDebouncedLayoutScheduler(
+        LAYOUT_STREAM_DEBOUNCE_MS,
+      );
+      let streamLayoutSeq = 0;
+
+      const scheduleExpandLayout = () => {
+        layoutScheduler.schedule(async () => {
+          const seq = ++streamLayoutSeq;
+          const liveState = get();
+          if (
+            liveState.synthesisState.abortController !== abortController ||
+            !liveState.graph ||
+            liveState.graph.nodes.length === 0
+          ) {
+            return;
+          }
+
+          const snapshot = liveState.graph;
+          try {
+            const layout = await computeAtlasLayout(
+              snapshot.nodes,
+              snapshot.edges,
+              { resetPinned: false },
+            );
+            if (seq !== streamLayoutSeq) return;
+            set((state) => {
+              if (
+                state.synthesisState.abortController !== abortController ||
+                !state.graph ||
+                state.graph.documentId !== snapshot.documentId
+              ) {
+                return state;
+              }
+              const posById = new Map(
+                layout.nodes.map((n) => [n.id, n.position]),
+              );
+              const nextNodes = state.graph.nodes.map((node) => {
+                if (node.data.pinnedPosition) return node;
+                const pos = posById.get(node.id);
+                return pos ? { ...node, position: pos } : node;
+              });
+              return {
+                graph: {
+                  ...state.graph,
+                  nodes: nextNodes,
+                },
+              };
+            });
+          } catch {
+            // Preserve live graph smoothly if intermediate layout throws
+          }
+        });
+      };
+
+      const result = await streamAtlasAnalysis({
+        payload: parsedPayload.data,
+        apiKey,
+        signal: abortController.signal,
+        onPartial: (event) => {
+          if (get().synthesisState.abortController !== abortController) return;
+          const merged = mergeExpandedSubgraph(
+            baseGraph,
+            event.data,
+            focusNodeId,
+            {
+              document: activeDocument,
+              units,
+              isComplete: false,
+            },
+          );
+          if (merged.addedNodeIds.length === 0) return;
+
+          set((state) => {
+            if (state.synthesisState.abortController !== abortController) {
+              return state;
+            }
+            const preservedNodes = mergePreservedNodePositions(
+              merged.graph.nodes,
+              state.graph?.documentId === activeDocument.id
+                ? state.graph.nodes
+                : undefined,
+            );
+            const liveMerged: AtlasGraphRecord = {
+              ...merged.graph,
+              nodes: preservedNodes,
+              viewport: state.graph?.viewport ?? baseGraph.viewport,
+            };
+            return {
+              graph: liveMerged,
+              ...deriveSubtreeMeta(liveMerged),
+              synthesisState: {
+                ...state.synthesisState,
+                status: "streaming",
+                elapsedMs: event.elapsedMs,
+                nodeCount: liveMerged.nodes.length,
+                edgeCount: liveMerged.edges.length,
+                groundedAnchorCount: countGroundedAnchors(liveMerged),
+              },
+            };
+          });
+
+          scheduleExpandLayout();
+        },
+      });
+
+      layoutScheduler.cancel();
+
+      if (
+        abortController.signal.aborted ||
+        get().synthesisState.abortController !== abortController
+      ) {
+        return;
+      }
+
+      const mergedFinal = mergeExpandedSubgraph(
+        baseGraph,
+        result.batch,
+        focusNodeId,
+        {
+          document: activeDocument,
+          units,
+          isComplete: true,
+        },
+      );
+
+      const finalLayout = await computeAtlasLayout(
+        mergedFinal.graph.nodes,
+        mergedFinal.graph.edges,
+        { resetPinned: false },
+      );
+
+      const finalGraph: AtlasGraphRecord = {
+        ...mergedFinal.graph,
+        nodes: finalLayout.nodes,
+        viewport: get().graph?.viewport ?? baseGraph.viewport,
+        updatedAt: Date.now(),
+      };
+
+      persistGraphNow(finalGraph);
+
+      const groundedCount = countGroundedAnchors(finalGraph);
+      const focusClusterIds =
+        mergedFinal.addedNodeIds.length > 0
+          ? [focusNodeId, ...mergedFinal.addedNodeIds]
+          : [focusNodeId];
+
+      set((state) => ({
+        graph: finalGraph,
+        ...deriveSubtreeMeta(finalGraph),
+        expandingNodeId: null,
+        selectedNodeId: mergedFinal.addedNodeIds[0] ?? focusNodeId,
+        canvasCommand: {
+          type: "fit-nodes",
+          nodeIds: focusClusterIds,
+          nonce: (state.canvasCommand?.nonce ?? 0) + 1,
+        },
+        synthesisState: {
+          status: "complete",
+          mode: "expand",
+          startedAt,
+          elapsedMs: result.elapsedMs,
+          nodeCount: finalGraph.nodes.length,
+          edgeCount: finalGraph.edges.length,
+          groundedAnchorCount: groundedCount,
+          chunkCount,
+          abortController: null,
+        },
+        notice: nextNotice(
+          "success",
+          `Đã đào sâu thêm ${mergedFinal.addedNodeIds.length} nút tri thức dưới "${focusNode.data.title}".`,
+        ),
+      }));
+    } catch (error) {
+      const currentController = get().synthesisState.abortController;
+      if (currentController && currentController !== abortController) {
+        return;
+      }
+
+      if (isAbortError(error)) {
+        // Non-destructive rollback: restore exact baseGraph when drilldown is cancelled
+        set({
+          graph: baseGraph,
+          ...deriveSubtreeMeta(baseGraph),
+          expandingNodeId: null,
+          synthesisState: {
+            status: "cancelled",
+            mode: "expand",
+            startedAt,
+            elapsedMs: Date.now() - startedAt,
+            nodeCount: baseGraph.nodes.length,
+            edgeCount: baseGraph.edges.length,
+            groundedAnchorCount: countGroundedAnchors(baseGraph),
+            chunkCount,
+            abortController: null,
+          },
+          notice: nextNotice(
+            "warning",
+            "Đã dừng đào sâu nhánh — toàn bộ bản đồ hiện tại được giữ nguyên.",
+          ),
+        });
+        return;
+      }
+
+      const errorCode: AnalyzeErrorCode =
+        error instanceof AtlasSynthesisError ? error.code : "MODEL_ERROR";
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Không thể kết nối đường ống đào sâu AI.";
+
+      // Non-destructive rollback: NEVER lose or corrupt existing graph (including Instant Demo)
+      set({
+        graph: baseGraph,
+        ...deriveSubtreeMeta(baseGraph),
+        expandingNodeId: null,
+        synthesisState: {
+          status: "error",
+          mode: "expand",
+          startedAt,
+          elapsedMs: Date.now() - startedAt,
+          nodeCount: baseGraph.nodes.length,
+          edgeCount: baseGraph.edges.length,
+          groundedAnchorCount: countGroundedAnchors(baseGraph),
+          chunkCount,
+          errorCode,
+          errorMessage,
+          abortController: null,
+        },
+        notice: nextNotice("error", errorMessage),
+      });
+    }
+  },
+
+  exportWorkspaceJson: () => {
+    const { activeDocument, units, graph } = get();
+    if (!activeDocument || !graph || graph.nodes.length === 0) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Chưa có bản đồ tri thức để xuất tệp .mindatlas.json.",
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const jsonContent = serializeAtlasBackup({
+        document: activeDocument,
+        units,
+        graph,
+      });
+      const fileName = buildExportFileName(
+        activeDocument.title,
+        ".mindatlas.json",
+      );
+      triggerBrowserDownload(
+        jsonContent,
+        fileName,
+        "application/json;charset=utf-8",
+      );
+      set({
+        notice: nextNotice(
+          "success",
+          `Đã xuất bản sao lưu "${fileName}" (${graph.nodes.length} nút, gồm vị trí ghim & trạng thái gập nhánh).`,
+        ),
+      });
+      return true;
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Không thể đóng gói bản sao lưu .mindatlas.json.";
+      set({ notice: nextNotice("error", msg) });
+      return false;
+    }
+  },
+
+  exportWorkspaceMarkdown: () => {
+    const { activeDocument, graph } = get();
+    if (!activeDocument || !graph || graph.nodes.length === 0) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Chưa có bản đồ tri thức để xuất dàn ý Markdown.",
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const mdContent = exportAtlasToMarkdown({
+        document: activeDocument,
+        graph,
+      });
+      const fileName = buildExportFileName(activeDocument.title, ".md");
+      triggerBrowserDownload(
+        mdContent,
+        fileName,
+        "text/markdown;charset=utf-8",
+      );
+      set({
+        notice: nextNotice(
+          "success",
+          `Đã xuất dàn ý Markdown "${fileName}" kèm YAML frontmatter và trích dẫn trang/slide.`,
+        ),
+      });
+      return true;
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Không thể xuất dàn ý Markdown.";
+      set({ notice: nextNotice("error", msg) });
+      return false;
+    }
+  },
+
+  importWorkspaceJson: async (file: File) => {
+    if (file.size > MAX_IMPORT_JSON_BYTES) {
+      set({
+        notice: nextNotice(
+          "error",
+          `Tệp "${file.name}" vượt giới hạn an toàn ${(
+            MAX_IMPORT_JSON_BYTES /
+            (1024 * 1024)
+          ).toFixed(0)} MB cho bản sao lưu .mindatlas.json.`,
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const rawText = await file.text();
+      const existingIds = get().documents.map((d) => d.id);
+      const parsed = parseAtlasBackupJson(rawText, {
+        existingDocumentIds: existingIds,
+      });
+
+      if (!parsed.ok) {
+        set({
+          notice: nextNotice("error", `Nhập thất bại: ${parsed.error}`),
+        });
+        return false;
+      }
+
+      get().parseState.abortController?.abort();
+      get().synthesisState.abortController?.abort();
+      cancelPendingGraphPersist();
+
+      const { document: importedDoc, units: importedUnits, graph: importedGraph, remappedDocumentId } =
+        parsed.data;
+
+      await saveImportedWorkspace(importedDoc, importedUnits, importedGraph);
+      setLastActiveDocumentId(importedDoc.id);
+      const documents = await listDocuments();
+
+      set((state) => ({
+        documents,
+        activeDocumentId: importedDoc.id,
+        activeDocument: importedDoc,
+        activeBlob: null,
+        units: importedUnits,
+        graph: importedGraph,
+        ...deriveSubtreeMeta(importedGraph),
+        isDemoMode: false,
+        graphHasSavedViewport: true,
+        rightPaneTab: "canvas",
+        zoomTier: resolveZoomTier(importedGraph.viewport.zoom),
+        softLimitPrompt: null,
+        parseState: { status: "idle", abortController: null },
+        synthesisState: buildIdleSynthesisState(importedGraph),
+        expandingNodeId: null,
+        activeUnitIndex: importedUnits[0]?.unitIndex ?? 1,
+        navigationNonce: state.navigationNonce + 1,
+        activeAnchor: null,
+        selectedNodeId: importedGraph.nodes[0]?.id ?? null,
+        notice: nextNotice(
+          "success",
+          `Đã nhập "${importedDoc.title}" (${importedGraph.nodes.length} nút) vào IndexedDB${
+            remappedDocumentId ? " (đã tự cấp ID mới tránh ghi đè bản cũ)" : ""
+          }.`,
+        ),
+      }));
+
+      return true;
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Không thể đọc tệp .mindatlas.json.";
+      set({
+        notice: nextNotice("error", `Nhập thất bại: ${msg}`),
+      });
+      return false;
     }
   },
 

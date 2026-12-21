@@ -3,13 +3,17 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   BookOpen,
+  ChevronDown,
+  ChevronRight,
   Crosshair,
+  GitBranchPlus,
   HelpCircle,
   Layers,
+  Loader2,
   Pin,
   Quote,
 } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type {
   AtlasFlowNode,
@@ -95,13 +99,42 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
     return data.anchors.some((anchor) => anchor.id === aid) ? aid : null;
   });
   const format = useAtlasStore((s) => s.activeDocument?.format ?? "pptx");
+  const hasChildren = useAtlasStore((s) => Boolean(s.collapsibleNodeIds[id]));
+  const hiddenCount = useAtlasStore((s) => s.hiddenCountByParent[id] ?? 0);
+  const isExpandingThisNode = useAtlasStore((s) => s.expandingNodeId === id);
+  const isStreamingAny = useAtlasStore((s) => s.synthesisState.status === "streaming");
   const focusAnchorFromNode = useAtlasStore((s) => s.focusAnchorFromNode);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
   const selectNode = useAtlasStore((s) => s.selectNode);
+  const toggleNodeCollapse = useAtlasStore((s) => s.toggleNodeCollapse);
+  const expandNode = useAtlasStore((s) => s.expandNode);
+
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  // Micro scroll guard: ONLY intercept wheel inside overflowing cards while
+  // keeping Ctrl/Meta zoom, short-card zoom, and node-body dragging completely intact.
+  useEffect(() => {
+    if (zoomTier !== "micro") return;
+    const el = scrollBodyRef.current;
+    if (!el) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return;
+      if (el.scrollHeight > el.clientHeight + 1) {
+        event.stopPropagation();
+      }
+    };
+
+    el.addEventListener("wheel", handleWheel, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+    };
+  }, [zoomTier]);
 
   const kindStyle = KIND_CONFIG[data.kind] ?? KIND_CONFIG.concept;
-  const isStreaming = data.status === "streaming";
+  const isStreaming = data.status === "streaming" || isExpandingThisNode;
   const isPinned = data.pinnedPosition === true;
+  const isCollapsed = data.collapsed === true && hiddenCount > 0;
   const primaryAnchor: SourceAnchor | undefined = data.anchors[0];
   const unitRangeLabel = formatUnitRange(format, data.unitRange);
 
@@ -129,12 +162,23 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
     jumpToUnit(data.unitRange[0]);
   };
 
+  const handleToggleCollapse = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    toggleNodeCollapse(id);
+  };
+
+  const handleExpandNode = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    void expandNode(id);
+  };
+
   return (
     <article
       data-node-id={id}
       data-node-kind={data.kind}
       data-zoom-tier={zoomTier}
       data-pinned={isPinned ? "true" : "false"}
+      data-collapsed={isCollapsed ? "true" : "false"}
       aria-label={`${kindStyle.eyebrow}: ${data.title}`}
       className={`group relative rounded-[8px] border text-left transition-colors duration-150 [contain:layout_style] ${kindStyle.widthClass} ${kindStyle.accentRuleClass} ${borderClass} ${surfaceClass}`}
     >
@@ -160,7 +204,40 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
             </span>
 
             <div className="flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
-              {data.descendantCount > 0 ? (
+              {hasChildren ? (
+                <button
+                  type="button"
+                  data-testid="node-collapse-btn"
+                  onClick={handleToggleCollapse}
+                  aria-expanded={!isCollapsed}
+                  aria-label={
+                    isCollapsed
+                      ? `Mở rộng ${hiddenCount} nút nhánh con của ${data.title}`
+                      : `Thu gọn nhánh con của ${data.title}`
+                  }
+                  title={
+                    isCollapsed
+                      ? `Mở rộng (+${hiddenCount} nút đang ẩn)`
+                      : "Thu gọn nhánh con (Space)"
+                  }
+                  className={`nodrag nokey inline-flex min-h-[24px] min-w-[24px] items-center justify-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 transition-colors duration-100 ${
+                    isCollapsed
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber"
+                      : "border-border-default bg-surface-subtle text-text-secondary hover:border-border-strong hover:text-text-primary"
+                  }`}
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  {isCollapsed ? (
+                    <span data-testid="node-hidden-count">+{hiddenCount}</span>
+                  ) : (
+                    <span>{data.descendantCount}</span>
+                  )}
+                </button>
+              ) : data.descendantCount > 0 ? (
                 <span
                   title={`${data.descendantCount} nút nhánh con`}
                   className="inline-flex items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 text-text-primary"
@@ -210,7 +287,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               ) : null}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {isPinned ? (
                 <span
                   title="Vị trí nút đã được ghim thủ công"
@@ -219,10 +296,39 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                   <Pin className="h-2.5 w-2.5 text-accent-amber" strokeWidth={1.6} aria-hidden="true" />
                 </span>
               ) : null}
-              {data.descendantCount > 0 && (data.kind === "root" || data.kind === "section") ? (
-                <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-text-tertiary">
-                  {data.descendantCount} nút
-                </span>
+              {hasChildren ? (
+                <button
+                  type="button"
+                  data-testid="node-collapse-btn"
+                  onClick={handleToggleCollapse}
+                  aria-expanded={!isCollapsed}
+                  aria-label={
+                    isCollapsed
+                      ? `Mở rộng ${hiddenCount} nút nhánh con của ${data.title}`
+                      : `Thu gọn nhánh con của ${data.title}`
+                  }
+                  title={
+                    isCollapsed
+                      ? `Mở rộng nhánh (+${hiddenCount} nút đang ẩn)`
+                      : "Thu gọn nhánh con (Space)"
+                  }
+                  className={`nodrag nokey inline-flex min-h-[24px] min-w-[24px] items-center justify-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums transition-colors duration-100 ${
+                    isCollapsed
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                      : "border-border-default bg-surface-subtle text-text-secondary hover:border-border-strong hover:text-text-primary"
+                  }`}
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  {isCollapsed ? (
+                    <span data-testid="node-hidden-count">+{hiddenCount}</span>
+                  ) : data.descendantCount > 0 ? (
+                    <span>{data.descendantCount}</span>
+                  ) : null}
+                </button>
               ) : null}
               <span className="font-mono text-[10.5px] tabular-nums text-text-tertiary">
                 {unitRangeLabel}
@@ -292,18 +398,43 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               )}
             </div>
 
-            {data.tags.length > 0 ? (
-              <div className="flex max-w-[165px] flex-wrap items-center justify-end gap-1">
-                {data.tags.slice(0, 2).map((tag) => (
-                  <span
-                    key={tag}
-                    className="truncate rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[9.5px] text-text-tertiary"
-                  >
-                    #{tag}
+            <div className="flex items-center gap-1">
+              {data.tags.length > 0 ? (
+                <div className="flex max-w-[110px] items-center gap-1 overflow-hidden">
+                  <span className="truncate rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[9.5px] text-text-tertiary">
+                    #{data.tags[0]}
                   </span>
-                ))}
-              </div>
-            ) : null}
+                </div>
+              ) : null}
+              <button
+                type="button"
+                data-testid="node-expand-btn"
+                disabled={isStreamingAny}
+                onClick={handleExpandNode}
+                aria-label={`Đào sâu nhánh "${data.title}"`}
+                title="Đào sâu nhánh bằng AI (E)"
+                className={`nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-45 ${
+                  isSelected
+                    ? "border-border-default bg-surface-subtle text-text-primary hover:border-border-accent hover:text-accent-amber"
+                    : "border-border-hairline bg-surface-base text-text-secondary hover:border-border-accent hover:text-accent-amber"
+                }`}
+              >
+                {isExpandingThisNode ? (
+                  <Loader2
+                    className="h-3 w-3 shrink-0 animate-spin text-status-streaming"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <GitBranchPlus
+                    className="h-3 w-3 shrink-0"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{isExpandingThisNode ? "Đang đào sâu" : "Đào sâu"}</span>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -329,12 +460,44 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               ) : null}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {isPinned ? (
                 <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
                   <Pin className="h-2.5 w-2.5" strokeWidth={1.6} aria-hidden="true" />
                   Pinned
                 </span>
+              ) : null}
+              {hasChildren ? (
+                <button
+                  type="button"
+                  data-testid="node-collapse-btn"
+                  onClick={handleToggleCollapse}
+                  aria-expanded={!isCollapsed}
+                  aria-label={
+                    isCollapsed
+                      ? `Mở rộng ${hiddenCount} nút nhánh con của ${data.title}`
+                      : `Thu gọn nhánh con của ${data.title}`
+                  }
+                  title={
+                    isCollapsed
+                      ? `Mở rộng nhánh (+${hiddenCount} nút đang ẩn)`
+                      : "Thu gọn nhánh con (Space)"
+                  }
+                  className={`nodrag nokey inline-flex min-h-[24px] min-w-[24px] items-center justify-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums transition-colors duration-100 ${
+                    isCollapsed
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                      : "border-border-default bg-surface-subtle text-text-secondary hover:border-border-strong hover:text-text-primary"
+                  }`}
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  {isCollapsed ? (
+                    <span data-testid="node-hidden-count">+{hiddenCount}</span>
+                  ) : null}
+                </button>
               ) : null}
               <span className="font-mono text-[10.5px] tabular-nums text-text-tertiary">
                 {unitRangeLabel}
@@ -355,7 +518,11 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
           </h3>
 
           {/* Scroll-capped evidence region keeps Micro footprint strictly <= 272px (zero overlap) */}
-          <div className="studio-scroll mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+          <div
+            ref={scrollBodyRef}
+            data-testid="micro-scroll-body"
+            className="studio-scroll mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1"
+          >
             {data.summary ? (
               <p className="text-[12.5px] leading-[1.55] text-text-secondary">
                 {data.summary}
@@ -381,7 +548,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
 
             {data.verbatimExcerpt ? (
               <blockquote
-                className={`rounded-r-[4px] border-l-2 bg-surface-base/80 py-1.5 pr-2.5 pl-2.5 font-editorial text-[13.5px] italic leading-[1.6] text-text-primary ${
+                className={`nodrag select-text cursor-text rounded-r-[4px] border-l-2 bg-surface-base/80 py-1.5 pr-2.5 pl-2.5 font-editorial text-[13.5px] italic leading-[1.6] text-text-primary ${
                   data.kind === "evidence"
                     ? "border-accent-sage"
                     : data.kind === "question"
@@ -441,18 +608,39 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               )}
             </div>
 
-            {data.tags.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1">
-                {data.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[9.5px] text-text-tertiary"
-                  >
-                    #{tag}
+            <div className="flex items-center gap-1">
+              {data.tags.length > 0 ? (
+                <div className="flex max-w-[115px] items-center gap-1 overflow-hidden">
+                  <span className="truncate rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[9.5px] text-text-tertiary">
+                    #{data.tags[0]}
                   </span>
-                ))}
-              </div>
-            ) : null}
+                </div>
+              ) : null}
+              <button
+                type="button"
+                data-testid="node-expand-btn"
+                disabled={isStreamingAny}
+                onClick={handleExpandNode}
+                aria-label={`Đào sâu nhánh "${data.title}"`}
+                title="Đào sâu nhánh bằng AI (E)"
+                className="nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-text-primary transition-colors duration-100 hover:border-border-accent hover:text-accent-amber disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isExpandingThisNode ? (
+                  <Loader2
+                    className="h-3 w-3 shrink-0 animate-spin text-status-streaming"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <GitBranchPlus
+                    className="h-3 w-3 shrink-0"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{isExpandingThisNode ? "Đang đào sâu…" : "Đào sâu"}</span>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

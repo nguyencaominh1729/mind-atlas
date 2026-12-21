@@ -1,0 +1,878 @@
+"use client";
+
+import {
+  BookMarked,
+  Compass,
+  Crosshair,
+  Download,
+  FileCode2,
+  FileJson,
+  FileText,
+  GitBranchPlus,
+  KeyRound,
+  LayoutGrid,
+  Layers,
+  Maximize2,
+  Network,
+  PanelLeft,
+  Play,
+  Presentation,
+  Search,
+  Upload,
+  X,
+  ZoomIn,
+} from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ZOOM_TIER_META, type ZoomTier } from "@/lib/layout/semantic-zoom";
+import {
+  normalizeVietnameseText,
+  searchAtlasNodes,
+} from "@/lib/search/node-search";
+import { useAtlasStore } from "@/store/useAtlasStore";
+import type { AtlasNodeKind, DocumentFormat } from "@/types/atlas";
+
+interface CommandPaletteProps {
+  onToggleReader: () => void;
+  onTriggerImport: () => void;
+}
+
+type PaletteGroup = "nodes" | "documents" | "actions";
+
+type PaletteAction =
+  | { type: "focus-node"; nodeId: string }
+  | { type: "load-demo" }
+  | { type: "select-doc"; documentId: string }
+  | { type: "zoom-tier"; tier: ZoomTier }
+  | { type: "generate" }
+  | { type: "expand"; nodeId: string }
+  | { type: "fit" }
+  | { type: "relayout" }
+  | { type: "toggle-reader" }
+  | { type: "tab"; tab: "canvas" | "outline" | "bench" }
+  | { type: "byok" }
+  | { type: "export-json" }
+  | { type: "export-md" }
+  | { type: "import-json" };
+
+interface PaletteItem {
+  id: string;
+  group: PaletteGroup;
+  title: string;
+  subtitle?: string;
+  meta?: string;
+  shortcut?: string;
+  nodeKind?: AtlasNodeKind;
+  disabled?: boolean;
+  keywords: string;
+  icon: "node" | "demo" | "pdf" | "pptx" | "generate" | "expand" | "fit" | "relayout" | "zoom" | "reader" | "canvas" | "outline" | "bench" | "key" | "json" | "md" | "import";
+  action: PaletteAction;
+}
+
+const KIND_DOT_CLASS: Record<AtlasNodeKind, string> = {
+  root: "bg-accent-amber",
+  section: "bg-[#C8C4BA]",
+  concept: "bg-accent-sand",
+  evidence: "bg-accent-sage",
+  question: "bg-accent-terracotta",
+};
+
+const KIND_LABEL: Record<AtlasNodeKind, string> = {
+  root: "ROOT",
+  section: "SECTION",
+  concept: "CONCEPT",
+  evidence: "EVIDENCE",
+  question: "QUESTION",
+};
+
+const GROUP_LABELS: Record<PaletteGroup, string> = {
+  nodes: "Nút tri thức",
+  documents: "Tài liệu & Instant Demo",
+  actions: "Lệnh nhanh Studio",
+};
+
+function formatCitationTag(
+  format: DocumentFormat,
+  unitIndex: number,
+): string {
+  if (format === "pptx") {
+    return `sl. ${String(unitIndex).padStart(2, "0")}`;
+  }
+  return `p. ${unitIndex}`;
+}
+
+export function CommandPalette({
+  onToggleReader,
+  onTriggerImport,
+}: CommandPaletteProps) {
+  const open = useAtlasStore((s) => s.commandPaletteOpen);
+  const setOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
+
+  const documents = useAtlasStore((s) => s.documents);
+  const activeDocument = useAtlasStore((s) => s.activeDocument);
+  const units = useAtlasStore((s) => s.units);
+  const graph = useAtlasStore((s) => s.graph);
+  const isDemoMode = useAtlasStore((s) => s.isDemoMode);
+  const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
+  const synthesisStatus = useAtlasStore((s) => s.synthesisState.status);
+
+  const focusNodeInCanvas = useAtlasStore((s) => s.focusNodeInCanvas);
+  const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
+  const selectDocument = useAtlasStore((s) => s.selectDocument);
+  const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
+  const generateAtlas = useAtlasStore((s) => s.generateAtlas);
+  const expandNode = useAtlasStore((s) => s.expandNode);
+  const requestCanvasFit = useAtlasStore((s) => s.requestCanvasFit);
+  const requestCanvasZoomTier = useAtlasStore((s) => s.requestCanvasZoomTier);
+  const relayoutGraph = useAtlasStore((s) => s.relayoutGraph);
+  const setRightPaneTab = useAtlasStore((s) => s.setRightPaneTab);
+  const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
+  const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
+  const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
+
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const lastCompositionEndAtRef = useRef<number | null>(null);
+
+  const titleId = useId();
+  const inputId = useId();
+  const listboxId = useId();
+
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const closeDialog = useCallback(() => {
+    const dialog = dialogRef.current;
+    if (dialog?.open) {
+      dialog.close();
+    } else {
+      setOpen(false);
+    }
+  }, [setOpen]);
+
+  // Sync Zustand open flag with native top-layer <dialog>.showModal() / close()
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      window.requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  // Native close event sync + Modern Web Guidance light-dismiss fallback when `closedby="any"` is unsupported
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleClose = () => {
+      dialog.returnValue = "";
+      setQuery("");
+      setActiveIndex(0);
+      setOpen(false);
+    };
+
+    dialog.addEventListener("close", handleClose);
+
+    const supportsClosedBy =
+      typeof HTMLDialogElement !== "undefined" &&
+      "closedBy" in HTMLDialogElement.prototype;
+
+    if (supportsClosedBy) {
+      return () => {
+        dialog.removeEventListener("close", handleClose);
+      };
+    }
+
+    const isOutside = (event: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (event: PointerEvent) => {
+      pressedOutside = isOutside(event);
+    };
+    const handlePointerUp = (event: PointerEvent) => {
+      if (pressedOutside && isOutside(event)) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener("pointerdown", handlePointerDown);
+    dialog.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      dialog.removeEventListener("close", handleClose);
+      dialog.removeEventListener("pointerdown", handlePointerDown);
+      dialog.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, [setOpen]);
+
+  const format: DocumentFormat = activeDocument?.format ?? "pptx";
+  const selectedNode = useMemo(
+    () => graph?.nodes.find((n) => n.id === selectedNodeId) ?? null,
+    [graph, selectedNodeId],
+  );
+  const isStreaming = synthesisStatus === "streaming";
+  const hasGraphNodes = (graph?.nodes.length ?? 0) > 0;
+  const hasUnits = Boolean(activeDocument && units.length > 0);
+
+  const items = useMemo<PaletteItem[]>(() => {
+    const normalizedQuery = normalizeVietnameseText(query);
+    const queryTokens = normalizedQuery ? normalizedQuery.split(" ").filter(Boolean) : [];
+    const matchesKeywords = (text: string): boolean => {
+      if (queryTokens.length === 0) return true;
+      const hay = normalizeVietnameseText(text);
+      return queryTokens.every((tok) => hay.includes(tok));
+    };
+
+    const collected: PaletteItem[] = [];
+
+    // 1. Knowledge Nodes (Vietnamese NFD diacritic-insensitive ranked search)
+    const graphNodes = graph?.nodes ?? [];
+    if (graphNodes.length > 0) {
+      const searched = searchAtlasNodes(graphNodes, query);
+      const maxNodes = normalizedQuery ? 12 : 6;
+      for (const hit of searched.slice(0, maxNodes)) {
+        const node = hit.node;
+        const primaryAnchor = node.data.anchors[0];
+        const citationLabel = primaryAnchor
+          ? formatCitationTag(format, primaryAnchor.unitIndex)
+          : formatCitationTag(format, node.data.unitRange[0]);
+
+        collected.push({
+          id: `node:${node.id}`,
+          group: "nodes",
+          title: node.data.title,
+          subtitle: node.data.summary || node.data.verbatimExcerpt || undefined,
+          meta: `${KIND_LABEL[node.data.kind]} · ${citationLabel}`,
+          nodeKind: node.data.kind,
+          keywords: node.data.title,
+          icon: "node",
+          action: { type: "focus-node", nodeId: node.id },
+        });
+      }
+    }
+
+    // 2. Saved Documents & Instant Demo
+    const docItems: PaletteItem[] = [
+      {
+        id: "doc:instant-demo",
+        group: "documents",
+        title: "Instant Demo (0 API call)",
+        subtitle: "6 slide kiến trúc MindAtlas · 13 nút & trích dẫn 0..1",
+        meta: isDemoMode ? "Đang mở" : "Demo",
+        keywords: "instant demo mau mac dinh 0 api call",
+        icon: "demo",
+        action: { type: "load-demo" },
+      },
+      ...documents.map((doc): PaletteItem => {
+        const isCurrent = !isDemoMode && activeDocument?.id === doc.id;
+        return {
+          id: `doc:${doc.id}`,
+          group: "documents",
+          title: doc.title || doc.fileName,
+          subtitle: `${doc.fileName} · ${doc.unitCount} ${doc.format === "pdf" ? "trang" : "slide"}`,
+          meta: isCurrent ? "Đang mở" : doc.format.toUpperCase(),
+          keywords: `${doc.title} ${doc.fileName} ${doc.format} tai lieu da luu`,
+          icon: doc.format === "pptx" ? "pptx" : "pdf",
+          action: { type: "select-doc", documentId: doc.id },
+        };
+      }),
+    ];
+
+    for (const item of docItems) {
+      if (matchesKeywords(`${item.title} ${item.subtitle ?? ""} ${item.keywords}`)) {
+        collected.push(item);
+      }
+    }
+
+    // 3. Quick Studio Commands
+    const tierCommands: PaletteItem[] = (["macro", "meso", "micro"] as const).map(
+      (tier: ZoomTier) => ({
+        id: `cmd:zoom-${tier}`,
+        group: "actions",
+        title: `Chuyển Zoom Tier: ${ZOOM_TIER_META[tier].label}`,
+        subtitle: ZOOM_TIER_META[tier].description,
+        meta: ZOOM_TIER_META[tier].code,
+        keywords: `zoom tier semantic ${tier} ${ZOOM_TIER_META[tier].label} ${ZOOM_TIER_META[tier].description}`,
+        icon: "zoom",
+        disabled: !hasGraphNodes,
+        action: { type: "zoom-tier", tier },
+      }),
+    );
+
+    const actionItems: PaletteItem[] = [
+      {
+        id: "cmd:generate",
+        group: "actions",
+        title: synthesisStatus === "error" ? "Retry Atlas (Thử tổng hợp lại)" : "Generate Atlas",
+        subtitle: "Phát trực tiếp đồ thị tri thức từ tài liệu đang mở",
+        keywords: "generate retry atlas tong hop ai",
+        icon: "generate",
+        disabled: !hasUnits || isStreaming,
+        action: { type: "generate" },
+      },
+      {
+        id: "cmd:expand",
+        group: "actions",
+        title: selectedNode
+          ? `Đào sâu nút đang chọn: ${selectedNode.data.title}`
+          : "Đào sâu nút đang chọn (Expand)",
+        subtitle: selectedNode
+          ? "Mở rộng thêm các nút con concept / evidence / question từ trang nguồn"
+          : "Hãy chọn 1 nút trên Canvas trước khi đào sâu",
+        shortcut: "E",
+        keywords: "dao sau expand deep drilldown mo rong nut",
+        icon: "expand",
+        disabled: !selectedNode || isStreaming,
+        action: { type: "expand", nodeId: selectedNode?.id ?? "" },
+      },
+      {
+        id: "cmd:fit-view",
+        group: "actions",
+        title: "Fit View toàn đồ thị",
+        subtitle: "Căn chỉnh khung nhìn vừa toàn bộ các nút đang hiển thị",
+        shortcut: "F",
+        keywords: "fit view vua khung can giua toan bo do thi 0",
+        icon: "fit",
+        disabled: !hasGraphNodes,
+        action: { type: "fit" },
+      },
+      {
+        id: "cmd:relayout",
+        group: "actions",
+        title: "Re-layout All (Reset ghim)",
+        subtitle: "Chạy lại ELK Auto-Layout và gỡ toàn bộ vị trí ghim thủ công",
+        keywords: "relayout re-layout all reset ghim elk bo cuc sap xep",
+        icon: "relayout",
+        disabled: !hasGraphNodes,
+        action: { type: "relayout" },
+      },
+      ...tierCommands,
+      {
+        id: "cmd:toggle-reader",
+        group: "actions",
+        title: "Ẩn / hiện Source Reader",
+        subtitle: "Thu gọn hoặc mở rộng bảng trình đọc tài liệu nguồn bên trái",
+        shortcut: "[",
+        keywords: "an hien source reader trinh doc nguon toggle panel",
+        icon: "reader",
+        action: { type: "toggle-reader" },
+      },
+      {
+        id: "cmd:tab-canvas",
+        group: "actions",
+        title: "Chuyển sang tab Canvas",
+        subtitle: "Xem Infinite Knowledge Canvas",
+        keywords: "tab canvas ban do tri thuc do thi",
+        icon: "canvas",
+        action: { type: "tab", tab: "canvas" },
+      },
+      {
+        id: "cmd:tab-outline",
+        group: "actions",
+        title: "Chuyển sang tab Outline",
+        subtitle: "Xem dàn ý phân cấp và trích dẫn nguồn",
+        keywords: "tab outline dan y phan cap",
+        icon: "outline",
+        action: { type: "tab", tab: "outline" },
+      },
+      {
+        id: "cmd:tab-bench",
+        group: "actions",
+        title: "Chuyển sang tab Anchor Bench",
+        subtitle: "Kiểm thử độ chính xác căn chỉnh tọa độ 0..1",
+        keywords: "tab anchor bench kiem thu toa do",
+        icon: "bench",
+        action: { type: "tab", tab: "bench" },
+      },
+      {
+        id: "cmd:byok-settings",
+        group: "actions",
+        title: "Mở cài đặt BYOK API Key",
+        subtitle: "Quản lý Gemini API Key trong localStorage trình duyệt",
+        keywords: "byok api key settings cai dat khoa gemini",
+        icon: "key",
+        action: { type: "byok" },
+      },
+      {
+        id: "cmd:export-json",
+        group: "actions",
+        title: "Export .mindatlas.json",
+        subtitle: "Sao lưu toàn bộ bản đồ, tọa độ ghim, viewport & trạng thái gập nhánh",
+        keywords: "export xuat sao luu backup mindatlas json",
+        icon: "json",
+        disabled: !hasGraphNodes,
+        action: { type: "export-json" },
+      },
+      {
+        id: "cmd:export-md",
+        group: "actions",
+        title: "Export Markdown (.md)",
+        subtitle: "Xuất dàn ý phân cấp kèm YAML frontmatter và trích dẫn trang/slide",
+        keywords: "export xuat markdown md dan y frontmatter",
+        icon: "md",
+        disabled: !hasGraphNodes,
+        action: { type: "export-md" },
+      },
+      {
+        id: "cmd:import-json",
+        group: "actions",
+        title: "Import .mindatlas.json",
+        subtitle: "Khôi phục workspace từ tệp sao lưu .mindatlas.json cục bộ",
+        keywords: "import nhap khoi phuc restore mindatlas json",
+        icon: "import",
+        action: { type: "import-json" },
+      },
+    ];
+
+    for (const item of actionItems) {
+      if (matchesKeywords(`${item.title} ${item.subtitle ?? ""} ${item.keywords}`)) {
+        collected.push(item);
+      }
+    }
+
+    return collected;
+  }, [
+    query,
+    graph,
+    format,
+    isDemoMode,
+    documents,
+    activeDocument,
+    selectedNode,
+    hasGraphNodes,
+    hasUnits,
+    isStreaming,
+    synthesisStatus,
+  ]);
+
+  const executeItem = useCallback(
+    (item: PaletteItem) => {
+      if (item.disabled) return;
+      closeDialog();
+      const { action } = item;
+      switch (action.type) {
+        case "focus-node": {
+          const target = graph?.nodes.find((n) => n.id === action.nodeId);
+          if (!target) return;
+          const primaryAnchor = target.data.anchors[0];
+          if (primaryAnchor) {
+            focusNodeInCanvas(target.id, primaryAnchor);
+          } else {
+            focusNodeInCanvas(target.id);
+            jumpToUnit(target.data.unitRange[0]);
+          }
+          break;
+        }
+        case "load-demo":
+          void loadInstantDemo();
+          break;
+        case "select-doc":
+          void selectDocument(action.documentId);
+          break;
+        case "zoom-tier":
+          requestCanvasZoomTier(action.tier);
+          break;
+        case "generate":
+          void generateAtlas({ mode: "initial" });
+          break;
+        case "expand":
+          if (action.nodeId) void expandNode(action.nodeId);
+          break;
+        case "fit":
+          requestCanvasFit();
+          break;
+        case "relayout":
+          setRightPaneTab("canvas");
+          void relayoutGraph({ resetPinned: true });
+          break;
+        case "toggle-reader":
+          onToggleReader();
+          break;
+        case "tab":
+          setRightPaneTab(action.tab);
+          break;
+        case "byok":
+          setByokModalOpen(true);
+          break;
+        case "export-json":
+          exportWorkspaceJson();
+          break;
+        case "export-md":
+          exportWorkspaceMarkdown();
+          break;
+        case "import-json":
+          onTriggerImport();
+          break;
+      }
+    },
+    [
+      closeDialog,
+      graph,
+      focusNodeInCanvas,
+      jumpToUnit,
+      loadInstantDemo,
+      selectDocument,
+      requestCanvasZoomTier,
+      generateAtlas,
+      expandNode,
+      requestCanvasFit,
+      relayoutGraph,
+      setRightPaneTab,
+      onToggleReader,
+      setByokModalOpen,
+      exportWorkspaceJson,
+      exportWorkspaceMarkdown,
+      onTriggerImport,
+    ],
+  );
+
+  const clampedActiveIndex =
+    items.length === 0 ? -1 : Math.min(activeIndex, items.length - 1);
+  const activeItem =
+    clampedActiveIndex >= 0 ? items[clampedActiveIndex] : undefined;
+
+  // Keep active listbox option scrolled smoothly into view during arrow navigation
+  useEffect(() => {
+    if (!open || !activeItem) return;
+    const optionEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${clampedActiveIndex}"]`,
+    );
+    optionEl?.scrollIntoView({ block: "nearest" });
+  }, [open, clampedActiveIndex, activeItem]);
+
+  // Modern Web Guidance: IME-safe Enter handling for Vietnamese/CJK input
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (items.length === 0) return;
+      setActiveIndex((prev) => (prev + 1) % items.length);
+      return;
+    }
+
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (items.length === 0) return;
+      setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
+      return;
+    }
+
+    if (event.key === "Home") {
+      if (items.length === 0) return;
+      event.preventDefault();
+      setActiveIndex(0);
+      return;
+    }
+
+    if (event.key === "End") {
+      if (items.length === 0) return;
+      event.preventDefault();
+      setActiveIndex(items.length - 1);
+      return;
+    }
+
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const nativeEvent = event.nativeEvent as KeyboardEvent & { keyCode?: number };
+      if (nativeEvent.isComposing || nativeEvent.keyCode === 229) {
+        return;
+      }
+      if (
+        lastCompositionEndAtRef.current !== null &&
+        Math.abs(event.timeStamp - lastCompositionEndAtRef.current) < 50
+      ) {
+        return;
+      }
+      if (activeItem && !activeItem.disabled) {
+        executeItem(activeItem);
+      }
+    }
+  };
+
+  const groupedSections = useMemo(() => {
+    const order: PaletteGroup[] = ["nodes", "documents", "actions"];
+    const result: Array<{
+      group: PaletteGroup;
+      entries: Array<{ item: PaletteItem; flatIndex: number }>;
+    }> = [];
+    for (const group of order) {
+      const entries: Array<{ item: PaletteItem; flatIndex: number }> = [];
+      items.forEach((item, flatIndex) => {
+        if (item.group === group) entries.push({ item, flatIndex });
+      });
+      if (entries.length > 0) {
+        result.push({ group, entries });
+      }
+    }
+    return result;
+  }, [items]);
+
+  const renderIcon = (item: PaletteItem) => {
+    if (item.icon === "node" && item.nodeKind) {
+      return (
+        <span
+          className={`h-2 w-2 shrink-0 rounded-full ${KIND_DOT_CLASS[item.nodeKind]}`}
+          aria-hidden="true"
+        />
+      );
+    }
+    switch (item.icon) {
+      case "demo":
+        return <BookMarked className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "pptx":
+        return <Presentation className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />;
+      case "pdf":
+        return <FileText className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />;
+      case "generate":
+        return <Play className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "expand":
+        return <GitBranchPlus className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "fit":
+        return <Maximize2 className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "relayout":
+        return <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "zoom":
+        return <ZoomIn className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "reader":
+        return <PanelLeft className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "canvas":
+        return <Network className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "outline":
+        return <Layers className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "bench":
+        return <Crosshair className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "key":
+        return <KeyRound className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "json":
+        return <FileJson className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />;
+      case "md":
+        return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />;
+      case "import":
+        return <Upload className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      default:
+        return <Compass className="h-3.5 w-3.5 shrink-0 text-text-tertiary" strokeWidth={1.5} aria-hidden="true" />;
+    }
+  };
+
+  const closedByProp = { closedby: "any" } as Record<string, string>;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      data-testid="command-palette-dialog"
+      aria-labelledby={titleId}
+      className="studio-dialog studio-dialog-command overflow-hidden"
+      {...closedByProp}
+    >
+      <h2 id={titleId} className="sr-only">
+        Command Palette — Tìm kiếm nút tri thức, tài liệu và lệnh nhanh
+      </h2>
+
+      {/* Search Input Header */}
+      <div className="flex items-center gap-2.5 border-b border-border-hairline bg-surface-overlay px-3.5 py-2.5">
+        <Search
+          className="h-4 w-4 shrink-0 text-accent-amber"
+          strokeWidth={1.6}
+          aria-hidden="true"
+        />
+        <label htmlFor={inputId} className="sr-only">
+          Tìm nút tri thức, tài liệu hoặc lệnh nhanh
+        </label>
+        <input
+          ref={inputRef}
+          id={inputId}
+          data-testid="command-palette-input"
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls={listboxId}
+          aria-activedescendant={
+            activeItem ? `${listboxId}-opt-${clampedActiveIndex}` : undefined
+          }
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActiveIndex(0);
+          }}
+          onCompositionEnd={(e) => {
+            lastCompositionEndAtRef.current = e.timeStamp;
+          }}
+          onKeyDown={handleInputKeyDown}
+          placeholder="Tìm nút tri thức (gõ không dấu: kien truc), tài liệu hoặc lệnh nhanh…"
+          autoComplete="off"
+          spellCheck={false}
+          className="h-8 flex-1 bg-transparent text-[13.5px] text-text-primary placeholder:text-text-disabled focus:outline-none"
+        />
+        {query.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery("");
+              setActiveIndex(0);
+              inputRef.current?.focus();
+            }}
+            aria-label="Xóa từ khóa tìm kiếm"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={closeDialog}
+          aria-label="Đóng Command Palette"
+          className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-1.5 font-mono text-[10px] text-text-secondary transition-colors hover:text-text-primary"
+        >
+          ESC
+        </button>
+      </div>
+
+      {/* Results Listbox */}
+      <div
+        ref={listRef}
+        id={listboxId}
+        role="listbox"
+        aria-label="Kết quả tìm kiếm Command Palette"
+        className="studio-scroll max-h-[min(60vh,420px)] overflow-y-auto overscroll-contain bg-surface-base p-2"
+      >
+        {groupedSections.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center">
+            <Search
+              className="h-5 w-5 text-text-disabled"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <p className="text-[13px] font-medium text-text-secondary">
+              Không tìm thấy kết quả cho “{query}”
+            </p>
+            <p className="font-mono text-[11px] text-text-tertiary">
+              Thử gõ từ khóa không dấu, số trang/slide hoặc tên lệnh (export, fit, macro…)
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {groupedSections.map((section) => (
+              <div key={section.group} role="group" aria-label={GROUP_LABELS[section.group]}>
+                <div className="mb-1 flex items-center justify-between px-2">
+                  <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary">
+                    {GROUP_LABELS[section.group]}
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-text-disabled">
+                    {section.entries.length}
+                  </span>
+                </div>
+
+                <div className="space-y-0.5">
+                  {section.entries.map(({ item, flatIndex }) => {
+                    const isActive = flatIndex === clampedActiveIndex;
+                    return (
+                      <button
+                        key={item.id}
+                        id={`${listboxId}-opt-${flatIndex}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        aria-disabled={item.disabled || undefined}
+                        data-palette-index={flatIndex}
+                        data-palette-item-id={item.id}
+                        onMouseMove={() => {
+                          if (activeIndex !== flatIndex) {
+                            setActiveIndex(flatIndex);
+                          }
+                        }}
+                        onClick={() => {
+                          executeItem(item);
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-[6px] border px-2.5 py-2 text-left transition-colors duration-100 ${
+                          item.disabled
+                            ? "cursor-not-allowed border-transparent opacity-45"
+                            : isActive
+                              ? "border-border-accent bg-surface-subtle text-text-primary"
+                              : "border-transparent text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
+                        }`}
+                      >
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                          {renderIcon(item)}
+                        </span>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13px] font-medium text-text-primary">
+                            {item.title}
+                          </div>
+                          {item.subtitle ? (
+                            <div className="mt-0.5 truncate text-[11.5px] text-text-tertiary">
+                              {item.subtitle}
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {item.meta ? (
+                            <span className="rounded-[4px] border border-border-hairline bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-text-tertiary">
+                              {item.meta}
+                            </span>
+                          ) : null}
+                          {item.shortcut ? (
+                            <kbd className="rounded-[4px] border border-border-default bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                              {item.shortcut}
+                            </kbd>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Footer Hints */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline bg-surface-overlay px-3.5 py-2 font-mono text-[10.5px] text-text-tertiary">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded-[4px] border border-border-default bg-surface-subtle px-1 py-0.2 text-text-secondary">
+              ↑↓
+            </kbd>
+            Chọn
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded-[4px] border border-border-default bg-surface-subtle px-1 py-0.2 text-text-secondary">
+              Enter
+            </kbd>
+            Thực thi
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded-[4px] border border-border-default bg-surface-subtle px-1 py-0.2 text-text-secondary">
+              Esc
+            </kbd>
+            Đóng
+          </span>
+        </div>
+
+        <span className="inline-flex items-center gap-1 text-text-tertiary">
+          <Download className="h-3 w-3 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
+          Hỗ trợ tìm tiếng Việt không dấu (NFD)
+        </span>
+      </div>
+    </dialog>
+  );
+}

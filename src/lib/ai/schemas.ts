@@ -32,6 +32,22 @@ export function resolveGeminiModelId(
 }
 
 /**
+ * Security-hardened model resolver for `/api/analyze`:
+ * allows `x-gemini-model` override ONLY when the request supplies a user BYOK
+ * key (`x-gemini-api-key`). Server fallback keys strictly ignore client model headers.
+ */
+export function resolveAuthorizedGeminiModelId(params: {
+  isByok: boolean;
+  headerModel?: string | null;
+  envModel?: string | null;
+}): string {
+  return resolveGeminiModelId(
+    params.isByok ? params.headerModel : null,
+    params.envModel,
+  );
+}
+
+/**
  * Hard server/client payload caps for POST /api/analyze (Vercel body safety +
  * abuse protection + fast Gemini 3.5 Flash-Lite synthesis latency).
  */

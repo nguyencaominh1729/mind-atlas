@@ -190,6 +190,8 @@ export interface AtlasGraphRecord {
   nodes: AtlasFlowNode[];
   edges: AtlasFlowEdge[];
   viewport: AtlasViewport;
+  /** IDs of nodes whose hierarchy subtrees are collapsed (optional for Stage 1–3 Dexie backward compatibility) */
+  collapsedNodeIds?: string[];
   updatedAt: number;
 }
 
@@ -347,8 +349,8 @@ export const atlasNodeDataSchema = z.object({
   unitRange: unitRangeSchema,
   anchors: z.array(sourceAnchorSchema),
   tags: z.array(z.string()),
-  collapsed: z.boolean(),
-  descendantCount: z.number().int().min(0),
+  collapsed: z.boolean().default(false),
+  descendantCount: z.number().int().min(0).default(0),
   status: atlasNodeStatusSchema,
   pinnedPosition: z.boolean().optional(),
 });
@@ -396,5 +398,6 @@ export const atlasGraphRecordSchema = z.object({
   nodes: z.array(atlasFlowNodeSchema),
   edges: z.array(atlasFlowEdgeSchema),
   viewport: atlasViewportSchema,
+  collapsedNodeIds: z.array(z.string().min(1)).optional(),
   updatedAt: z.number().finite(),
 });
