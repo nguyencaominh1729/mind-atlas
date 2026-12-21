@@ -17,8 +17,24 @@ function isEditableTarget(target: EventTarget | null): boolean {
     tag === "INPUT" ||
     tag === "TEXTAREA" ||
     tag === "SELECT" ||
-    target.isContentEditable
+    target.isContentEditable ||
+    Boolean(target.closest("[contenteditable=''], [contenteditable='true']"))
   );
+}
+
+function isUndoRedoBlocked(target: EventTarget | null): boolean {
+  if (document.querySelector("dialog[open]")) return true;
+  if (isEditableTarget(target) || isEditableTarget(document.activeElement)) {
+    return true;
+  }
+  if (target instanceof HTMLElement && target.closest("dialog")) return true;
+  if (
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement.closest("dialog")
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export default function MindAtlasStudio() {
@@ -26,6 +42,10 @@ export default function MindAtlasStudio() {
   const clearActiveAnchor = useAtlasStore((s) => s.clearActiveAnchor);
   const setCommandPaletteOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
+  const setEditingNodeId = useAtlasStore((s) => s.setEditingNodeId);
+  const selectEdge = useAtlasStore((s) => s.selectEdge);
+  const undoGraph = useAtlasStore((s) => s.undoGraph);
+  const redoGraph = useAtlasStore((s) => s.redoGraph);
   const importWorkspaceJson = useAtlasStore((s) => s.importWorkspaceJson);
   const notice = useAtlasStore((s) => s.notice);
   const clearNotice = useAtlasStore((s) => s.clearNotice);
@@ -68,6 +88,32 @@ export default function MindAtlasStudio() {
         return;
       }
 
+      // Global Undo (Ctrl+Z / Cmd+Z) & Redo (Ctrl+Shift+Z / Ctrl+Y / Cmd+Shift+Z)
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        const lowerKey = event.key.toLowerCase();
+        if (lowerKey === "z" && !event.shiftKey) {
+          if (isUndoRedoBlocked(event.target)) return;
+          const state = useAtlasStore.getState();
+          if (state.graph) {
+            event.preventDefault();
+            undoGraph();
+          }
+          return;
+        }
+        if (
+          (lowerKey === "z" && event.shiftKey) ||
+          (lowerKey === "y" && !event.shiftKey)
+        ) {
+          if (isUndoRedoBlocked(event.target)) return;
+          const state = useAtlasStore.getState();
+          if (state.graph) {
+            event.preventDefault();
+            redoGraph();
+          }
+          return;
+        }
+      }
+
       if (event.key === "[" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (isEditableTarget(event.target)) return;
         if (document.querySelector("dialog[open]")) return;
@@ -77,13 +123,31 @@ export default function MindAtlasStudio() {
       }
       if (event.key === "Escape") {
         if (document.querySelector("dialog[open]")) return;
+        const state = useAtlasStore.getState();
+        if (state.editingNodeId) {
+          setEditingNodeId(null);
+          return;
+        }
+        if (state.selectedEdgeId) {
+          selectEdge(null);
+          return;
+        }
         clearActiveAnchor();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleReaderPane, clearActiveAnchor, setCommandPaletteOpen, setByokModalOpen]);
+  }, [
+    toggleReaderPane,
+    clearActiveAnchor,
+    setCommandPaletteOpen,
+    setByokModalOpen,
+    setEditingNodeId,
+    selectEdge,
+    undoGraph,
+    redoGraph,
+  ]);
 
   return (
     <MotionConfig reducedMotion="user">

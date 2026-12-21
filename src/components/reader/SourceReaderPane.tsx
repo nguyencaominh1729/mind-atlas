@@ -12,13 +12,85 @@ import {
   Presentation,
   RotateCcw,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DocumentDropzone } from "@/components/reader/DocumentDropzone";
 import { PdfViewer } from "@/components/reader/PdfViewer";
 import { PptxSlideViewer } from "@/components/reader/PptxSlideViewer";
 import { SoftLimitRangePanel } from "@/components/reader/SoftLimitRangePanel";
+import { MIN_SOURCE_SELECTION_LENGTH } from "@/lib/graph/mutations";
+import { mergeLineRects, normalizeRect } from "@/lib/parsers/geometry";
 import { useAtlasStore } from "@/store/useAtlasStore";
-import type { AtlasFlowNode, AtlasNodeKind, SourceAnchor } from "@/types/atlas";
+import type {
+  AtlasFlowNode,
+  AtlasNodeKind,
+  NormalizedRect,
+  SourceAnchor,
+} from "@/types/atlas";
+
+interface ReaderSelectionPopoverState {
+  documentId: string;
+  unitIndex: number;
+  selectedText: string;
+  fallbackRects: NormalizedRect[];
+  left: number;
+  top: number;
+  placement: "above" | "below";
+}
+
+const SELECTION_BAR_ESTIMATED_WIDTH = 216;
+const SELECTION_BAR_ESTIMATED_HEIGHT = 36;
+
+function resolveUnitFromDomNode(
+  node: Node | null,
+  boundary: HTMLElement,
+): { unitIndex: number; stageEl: HTMLElement | null } | null {
+  let el: HTMLElement | null =
+    node instanceof HTMLElement ? node : node?.parentElement ?? null;
+
+  const stageEl: HTMLElement | null = null;
+  while (el && boundary.contains(el)) {
+    const stageAttr = el.dataset.readerStageUnit;
+    if (stageAttr) {
+      const idx = Number.parseInt(stageAttr, 10);
+      if (Number.isFinite(idx) && idx >= 1) {
+        return { unitIndex: idx, stageEl: el };
+      }
+    }
+    const unitAttr = el.dataset.unitIndex;
+    if (unitAttr) {
+      const idx = Number.parseInt(unitAttr, 10);
+      if (Number.isFinite(idx) && idx >= 1) {
+        return { unitIndex: idx, stageEl };
+      }
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function measureNormalizedRangeRects(
+  range: Range,
+  stageEl: HTMLElement | null,
+): NormalizedRect[] {
+  if (!stageEl) return [];
+  const stageRect = stageEl.getBoundingClientRect();
+  if (stageRect.width <= 0 || stageRect.height <= 0) return [];
+
+  const rawRects: NormalizedRect[] = [];
+  for (const clientRect of Array.from(range.getClientRects())) {
+    if (clientRect.width < 1 || clientRect.height < 1) continue;
+    const norm = normalizeRect({
+      x: (clientRect.left - stageRect.left) / stageRect.width,
+      y: (clientRect.top - stageRect.top) / stageRect.height,
+      w: clientRect.width / stageRect.width,
+      h: clientRect.height / stageRect.height,
+    });
+    if (norm.w > 0.002 && norm.h > 0.002) {
+      rawRects.push(norm);
+    }
+  }
+  return mergeLineRects(rawRects);
+}
 
 const KIND_DOT_CLASS: Record<AtlasNodeKind, string> = {
   root: "bg-accent-amber",
@@ -59,8 +131,154 @@ export function SourceReaderPane() {
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
   const clearActiveAnchor = useAtlasStore((s) => s.clearActiveAnchor);
   const focusNodeInCanvas = useAtlasStore((s) => s.focusNodeInCanvas);
+  const createNodeFromSelection = useAtlasStore(
+    (s) => s.createNodeFromSelection,
+  );
 
   const [zoom, setZoom] = useState<number>(1.0);
+  const [selectionPopover, setSelectionPopover] =
+    useState<ReaderSelectionPopoverState | null>(null);
+  const readerBodyRef = useRef<HTMLDivElement | null>(null);
+
+  const evaluateReaderSelection = useCallback(() => {
+    const container = readerBodyRef.current;
+    if (!container || !activeDocument || units.length === 0) {
+      setSelectionPopover(null);
+      return;
+    }
+
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      setSelectionPopover(null);
+      return;
+    }
+
+    const range = selection.getRangeAt(0);
+    if (
+      !container.contains(range.startContainer) ||
+      !container.contains(range.endContainer)
+    ) {
+      setSelectionPopover(null);
+      return;
+    }
+
+    const cleanedText = selection.toString().replace(/\s+/g, " ").trim();
+    if (cleanedText.length < MIN_SOURCE_SELECTION_LENGTH) {
+      setSelectionPopover(null);
+      return;
+    }
+
+    const resolved =
+      resolveUnitFromDomNode(range.startContainer, container) ??
+      resolveUnitFromDomNode(range.commonAncestorContainer, container) ??
+      resolveUnitFromDomNode(range.endContainer, container);
+    if (!resolved) {
+      setSelectionPopover(null);
+      return;
+    }
+
+    const selRect =
+      range.getBoundingClientRect().width > 0 ||
+      range.getBoundingClientRect().height > 0
+        ? range.getBoundingClientRect()
+        : range.getClientRects()[0];
+
+    if (!selRect || (selRect.width === 0 && selRect.height === 0)) {
+      setSelectionPopover(null);
+      return;
+    }
+
+    const containerRect = container.getBoundingClientRect();
+    const isOutOfView =
+      selRect.bottom < containerRect.top ||
+      selRect.top > containerRect.bottom ||
+      selRect.right < containerRect.left ||
+      selRect.left > containerRect.right;
+    if (isOutOfView) {
+      setSelectionPopover(null);
+      return;
+    }
+
+    const rawCenterX =
+      selRect.left - containerRect.left + selRect.width / 2;
+    const maxLeft = Math.max(
+      8,
+      containerRect.width - SELECTION_BAR_ESTIMATED_WIDTH - 8,
+    );
+    const left = Math.round(
+      Math.max(8, Math.min(maxLeft, rawCenterX - SELECTION_BAR_ESTIMATED_WIDTH / 2)),
+    );
+
+    const aboveTop = selRect.top - containerRect.top - SELECTION_BAR_ESTIMATED_HEIGHT - 8;
+    const placement: "above" | "below" = aboveTop >= 8 ? "above" : "below";
+    const belowTop = Math.min(
+      Math.max(8, containerRect.height - SELECTION_BAR_ESTIMATED_HEIGHT - 8),
+      selRect.bottom - containerRect.top + 8,
+    );
+    const top = Math.round(placement === "above" ? aboveTop : belowTop);
+
+    const fallbackRects = measureNormalizedRangeRects(range, resolved.stageEl);
+
+    setSelectionPopover({
+      documentId: activeDocument.id,
+      unitIndex: resolved.unitIndex,
+      selectedText: cleanedText,
+      fallbackRects,
+      left,
+      top,
+      placement,
+    });
+  }, [activeDocument, units.length]);
+
+  useEffect(() => {
+    const container = readerBodyRef.current;
+    if (!container) return;
+
+    let rafId = 0;
+    const scheduleEvaluate = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        evaluateReaderSelection();
+      });
+    };
+
+    const handleScroll = () => {
+      setSelectionPopover(null);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectionPopover(null);
+      }
+    };
+
+    document.addEventListener("selectionchange", scheduleEvaluate);
+    container.addEventListener("mouseup", scheduleEvaluate);
+    container.addEventListener("keyup", scheduleEvaluate);
+    container.addEventListener("scroll", handleScroll, { capture: true });
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      document.removeEventListener("selectionchange", scheduleEvaluate);
+      container.removeEventListener("mouseup", scheduleEvaluate);
+      container.removeEventListener("keyup", scheduleEvaluate);
+      container.removeEventListener("scroll", handleScroll, { capture: true });
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [evaluateReaderSelection]);
+
+  const handleCreateNodeFromSelection = useCallback(() => {
+    if (!selectionPopover) return;
+    createNodeFromSelection({
+      unitIndex: selectionPopover.unitIndex,
+      selectedText: selectionPopover.selectedText,
+      fallbackRects: selectionPopover.fallbackRects,
+    });
+    window.getSelection()?.removeAllRanges();
+    setSelectionPopover(null);
+  }, [selectionPopover, createNodeFromSelection]);
 
   const isBusy = parseStatus === "inspecting" || parseStatus === "parsing";
 
@@ -314,7 +532,45 @@ export function SourceReaderPane() {
       ) : null}
 
       {/* Reader Content Body */}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={readerBodyRef}
+        className="relative min-h-0 flex-1 overflow-hidden"
+      >
+        {selectionPopover &&
+        activeDocument &&
+        selectionPopover.documentId === activeDocument.id ? (
+          <div
+            data-testid="reader-selection-toolbar"
+            data-placement={selectionPopover.placement}
+            role="toolbar"
+            aria-label="Tạo nút tri thức từ đoạn văn bản đã bôi đen"
+            style={{
+              left: `${selectionPopover.left}px`,
+              top: `${selectionPopover.top}px`,
+            }}
+            onMouseDown={(e) => {
+              // Keep browser selection alive until click handler executes
+              e.preventDefault();
+            }}
+            className="absolute z-30 flex items-center gap-1.5 rounded-[8px] border border-border-accent bg-surface-overlay px-2 py-1 shadow-[0_12px_28px_rgba(0,0,0,0.55)]"
+          >
+            <span className="font-mono text-[10px] font-medium tabular-nums text-text-tertiary">
+              {activeDocument.format === "pptx"
+                ? `sl. ${String(selectionPopover.unitIndex).padStart(2, "0")}`
+                : `p. ${selectionPopover.unitIndex}`}
+            </span>
+            <button
+              type="button"
+              data-testid="create-node-from-selection-btn"
+              onClick={handleCreateNodeFromSelection}
+              aria-label="+ Tạo nút tri thức từ đoạn vừa bôi đen"
+              className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[5px] bg-accent-amber px-2 text-[11.5px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
+            >
+              <Plus className="h-3 w-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+              <span>Tạo nút tri thức</span>
+            </button>
+          </div>
+        ) : null}
         {softLimitPrompt ? (
           <SoftLimitRangePanel
             prompt={softLimitPrompt}

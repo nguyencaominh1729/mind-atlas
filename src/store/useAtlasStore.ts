@@ -48,6 +48,27 @@ import {
   INSTANT_DEMO_DOCUMENT_ID,
 } from "@/lib/demo/instant-demo";
 import {
+  applySnapshotToGraph,
+  cloneGraphSnapshot,
+  createGraphHistory,
+  pushGraphHistory,
+  redoGraphHistory,
+  undoGraphHistory,
+  type GraphHistoryState,
+} from "@/lib/graph/history";
+import {
+  addAtlasNode,
+  bootstrapEmptyGraph,
+  connectAtlasNodes,
+  createNodeFromSourceSelection,
+  deleteAtlasEdge,
+  deleteAtlasNode,
+  updateAtlasEdgeRelation,
+  updateAtlasNode,
+  type AtlasNodeEditPatch,
+  type CreateAtlasNodeInput,
+} from "@/lib/graph/mutations";
+import {
   buildExportFileName,
   exportAtlasToMarkdown,
   MAX_IMPORT_JSON_BYTES,
@@ -69,12 +90,14 @@ import { inspectPdfMetadata, parsePdfDocument } from "@/lib/parsers/pdf-parser";
 import { inspectPptxMetadata, parsePptxDocument } from "@/lib/parsers/pptx-parser";
 import type {
   AtlasDocument,
+  AtlasEdgeRelation,
   AtlasFlowNode,
   AtlasGraphRecord,
   AtlasViewport,
   DocumentFormat,
   DocumentMimeType,
   DocumentUnit,
+  NormalizedRect,
   ParseProgress,
   SourceAnchor,
 } from "@/types/atlas";
@@ -198,6 +221,10 @@ interface AtlasStoreState {
   activeAnchor: SourceAnchor | null;
   anchorPulseNonce: number;
   selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  editingNodeId: string | null;
+  graphHistory: GraphHistoryState;
+  historyNonce: number;
   atlasLanguage: AtlasLanguage;
   hasByokKey: boolean;
   maskedByokKey: string | null;
@@ -226,10 +253,31 @@ interface AtlasStoreState {
   focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => void;
   clearActiveAnchor: () => void;
   selectNode: (nodeId: string | null) => void;
+  selectEdge: (edgeId: string | null) => void;
+  setEditingNodeId: (nodeId: string | null) => void;
   toggleNodeCollapse: (nodeId: string) => void;
   pinNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
   updateCanvasViewport: (viewport: AtlasViewport) => void;
   relayoutGraph: (options?: RelayoutOptions) => Promise<void>;
+  undoGraph: () => boolean;
+  redoGraph: () => boolean;
+  editNode: (nodeId: string, patch: AtlasNodeEditPatch) => boolean;
+  addManualNode: (
+    input?: CreateAtlasNodeInput & { openEditor?: boolean },
+  ) => string | null;
+  deleteNode: (nodeId: string) => boolean;
+  connectNodes: (
+    source: string,
+    target: string,
+    relation?: AtlasEdgeRelation,
+  ) => boolean;
+  updateEdgeRelation: (edgeId: string, relation: AtlasEdgeRelation) => boolean;
+  deleteEdge: (edgeId: string) => boolean;
+  createNodeFromSelection: (params: {
+    unitIndex: number;
+    selectedText: string;
+    fallbackRects?: readonly NormalizedRect[];
+  }) => string | null;
   setAtlasLanguage: (language: AtlasLanguage) => void;
   setByokModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -492,6 +540,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   activeAnchor: null,
   anchorPulseNonce: 0,
   selectedNodeId: null,
+  selectedEdgeId: null,
+  editingNodeId: null,
+  graphHistory: createGraphHistory(),
+  historyNonce: 0,
   atlasLanguage: "auto",
   hasByokKey: false,
   maskedByokKey: null,
@@ -562,6 +614,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           activeUnitIndex: demo.units[0]?.unitIndex ?? 1,
           activeAnchor: null,
           selectedNodeId: normalizedDemoGraph.nodes[0]?.id ?? null,
+          selectedEdgeId: null,
+          editingNodeId: null,
+          graphHistory: createGraphHistory(),
           synthesisState: buildIdleSynthesisState(normalizedDemoGraph),
           expandingNodeId: null,
           isHydrating: false,
@@ -593,6 +648,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         activeUnitIndex: firstUnit,
         activeAnchor: null,
         selectedNodeId: normalizedRestoredGraph?.nodes[0]?.id ?? null,
+        selectedEdgeId: null,
+        editingNodeId: null,
+        graphHistory: createGraphHistory(),
         synthesisState: buildIdleSynthesisState(normalizedRestoredGraph),
         expandingNodeId: null,
         isHydrating: false,
@@ -658,6 +716,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       navigationNonce: state.navigationNonce + 1,
       activeAnchor: null,
       selectedNodeId: normalizedDemoGraph.nodes[0]?.id ?? null,
+      selectedEdgeId: null,
+      editingNodeId: null,
+      graphHistory: createGraphHistory(),
       notice: options?.silent
         ? state.notice
         : nextNotice(
@@ -742,6 +803,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           activeUnitIndex: units[0]?.unitIndex ?? 1,
           activeAnchor: null,
           selectedNodeId: normalizedExistingGraph?.nodes[0]?.id ?? null,
+          selectedEdgeId: null,
+          editingNodeId: null,
+          graphHistory: createGraphHistory(),
           parseState: { status: "idle", abortController: null },
           synthesisState: buildIdleSynthesisState(normalizedExistingGraph),
           expandingNodeId: null,
@@ -892,6 +956,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         activeUnitIndex: firstUnitIndex,
         activeAnchor: null,
         selectedNodeId: normalizedExistingGraph?.nodes[0]?.id ?? null,
+        selectedEdgeId: null,
+        editingNodeId: null,
+        graphHistory: createGraphHistory(),
         parseState: { status: "idle", abortController: null },
         synthesisState: buildIdleSynthesisState(normalizedExistingGraph),
         expandingNodeId: null,
@@ -986,6 +1053,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         activeUnitIndex: units[0]?.unitIndex ?? 1,
         activeAnchor: null,
         selectedNodeId: normalizedGraph?.nodes[0]?.id ?? null,
+        selectedEdgeId: null,
+        editingNodeId: null,
+        graphHistory: createGraphHistory(),
         synthesisState: buildIdleSynthesisState(normalizedGraph),
         expandingNodeId: null,
       });
@@ -1035,6 +1105,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             activeUnitIndex: units[0]?.unitIndex ?? 1,
             activeAnchor: null,
             selectedNodeId: normalizedNextGraph?.nodes[0]?.id ?? null,
+            selectedEdgeId: null,
+            editingNodeId: null,
+            graphHistory: createGraphHistory(),
             synthesisState: buildIdleSynthesisState(normalizedNextGraph),
             expandingNodeId: null,
             notice: nextNotice(
@@ -1057,6 +1130,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             activeUnitIndex: 1,
             activeAnchor: null,
             selectedNodeId: null,
+            selectedEdgeId: null,
+            editingNodeId: null,
+            graphHistory: createGraphHistory(),
             synthesisState: buildIdleSynthesisState(null),
             expandingNodeId: null,
             notice: nextNotice(
@@ -1201,6 +1277,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           }
         : {}),
       selectedNodeId: nodeId,
+      selectedEdgeId: null,
       rightPaneTab: "canvas",
       canvasFocusTarget: {
         nodeId,
@@ -1225,7 +1302,37 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   selectNode: (nodeId: string | null) => {
-    set({ selectedNodeId: nodeId });
+    set((state) => ({
+      selectedNodeId: nodeId,
+      ...(nodeId !== null ? { selectedEdgeId: null } : {}),
+      ...(state.editingNodeId && state.editingNodeId !== nodeId
+        ? { editingNodeId: null }
+        : {}),
+    }));
+  },
+
+  selectEdge: (edgeId: string | null) => {
+    set((state) => ({
+      selectedEdgeId: edgeId,
+      ...(edgeId !== null
+        ? { selectedNodeId: null, editingNodeId: null }
+        : { editingNodeId: state.editingNodeId }),
+    }));
+  },
+
+  setEditingNodeId: (nodeId: string | null) => {
+    set((state) => {
+      if (nodeId === null) {
+        return { editingNodeId: null };
+      }
+      const exists = state.graph?.nodes.some((n) => n.id === nodeId);
+      if (!exists) return state;
+      return {
+        editingNodeId: nodeId,
+        selectedNodeId: nodeId,
+        selectedEdgeId: null,
+      };
+    });
   },
 
   toggleNodeCollapse: (nodeId: string) => {
@@ -1286,11 +1393,19 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
 
     const nextX = Math.round(position.x);
     const nextY = Math.round(position.y);
-    let changed = false;
+    const targetNode = current.nodes.find((n) => n.id === nodeId);
+    if (!targetNode) return;
+    if (
+      Math.round(targetNode.position.x) === nextX &&
+      Math.round(targetNode.position.y) === nextY &&
+      targetNode.data.pinnedPosition === true
+    ) {
+      return;
+    }
 
+    const previousSnapshot = cloneGraphSnapshot(current);
     const nextNodes = current.nodes.map((node) => {
       if (node.id !== nodeId) return node;
-      changed = true;
       return {
         ...node,
         position: { x: nextX, y: nextY },
@@ -1301,18 +1416,17 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       };
     });
 
-    if (!changed) return;
-
     const updatedGraph: AtlasGraphRecord = {
       ...current,
       nodes: nextNodes,
       updatedAt: Date.now(),
     };
 
-    set({
+    set((state) => ({
       graph: updatedGraph,
+      graphHistory: pushGraphHistory(state.graphHistory, previousSnapshot),
       graphHasSavedViewport: true,
-    });
+    }));
 
     // Persist immediately after drag stop so F5 always restores the dragged coordinates
     persistGraphNow(updatedGraph);
@@ -1375,6 +1489,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         return;
       }
 
+      const previousSnapshot = cloneGraphSnapshot(latest);
       const updatedGraph: AtlasGraphRecord = {
         ...latest,
         nodes: result.nodes,
@@ -1383,6 +1498,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
 
       set((state) => ({
         graph: updatedGraph,
+        graphHistory: pushGraphHistory(state.graphHistory, previousSnapshot),
+        editingNodeId: null,
         isLayouting: false,
         layoutNonce: state.layoutNonce + 1,
         graphHasSavedViewport: false,
@@ -1400,6 +1517,460 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         set({ isLayouting: false });
       }
     }
+  },
+
+  undoGraph: () => {
+    const state = get();
+    if (
+      !state.graph ||
+      state.isLayouting ||
+      state.synthesisState.status === "streaming"
+    ) {
+      return false;
+    }
+
+    const currentSnapshot = cloneGraphSnapshot(state.graph);
+    const transition = undoGraphHistory(state.graphHistory, currentSnapshot);
+    if (!transition) return false;
+
+    const restoredGraph = applySnapshotToGraph(state.graph, transition.snapshot);
+    const nodeIds = new Set(restoredGraph.nodes.map((n) => n.id));
+    const edgeIds = new Set(restoredGraph.edges.map((e) => e.id));
+    const nextSelectedNodeId =
+      state.selectedNodeId && nodeIds.has(state.selectedNodeId)
+        ? state.selectedNodeId
+        : null;
+    const nextSelectedEdgeId =
+      state.selectedEdgeId && edgeIds.has(state.selectedEdgeId)
+        ? state.selectedEdgeId
+        : null;
+    const anchorStillExists =
+      state.activeAnchor !== null &&
+      restoredGraph.nodes.some((n) =>
+        n.data.anchors.some((a) => a.id === state.activeAnchor?.id),
+      );
+
+    set((prev) => ({
+      graph: restoredGraph,
+      ...deriveSubtreeMeta(restoredGraph),
+      graphHistory: transition.history,
+      historyNonce: prev.historyNonce + 1,
+      selectedNodeId: nextSelectedNodeId,
+      selectedEdgeId: nextSelectedEdgeId,
+      editingNodeId: null,
+      activeAnchor: anchorStillExists ? prev.activeAnchor : null,
+      synthesisState:
+        prev.synthesisState.status === "complete"
+          ? {
+              ...prev.synthesisState,
+              nodeCount: restoredGraph.nodes.length,
+              edgeCount: restoredGraph.edges.length,
+              groundedAnchorCount: countGroundedAnchors(restoredGraph),
+            }
+          : prev.synthesisState,
+      notice: nextNotice("info", "Đã hoàn tác thay đổi đồ thị."),
+    }));
+
+    persistGraphNow(restoredGraph);
+    return true;
+  },
+
+  redoGraph: () => {
+    const state = get();
+    if (
+      !state.graph ||
+      state.isLayouting ||
+      state.synthesisState.status === "streaming"
+    ) {
+      return false;
+    }
+
+    const currentSnapshot = cloneGraphSnapshot(state.graph);
+    const transition = redoGraphHistory(state.graphHistory, currentSnapshot);
+    if (!transition) return false;
+
+    const restoredGraph = applySnapshotToGraph(state.graph, transition.snapshot);
+    const nodeIds = new Set(restoredGraph.nodes.map((n) => n.id));
+    const edgeIds = new Set(restoredGraph.edges.map((e) => e.id));
+    const nextSelectedNodeId =
+      state.selectedNodeId && nodeIds.has(state.selectedNodeId)
+        ? state.selectedNodeId
+        : null;
+    const nextSelectedEdgeId =
+      state.selectedEdgeId && edgeIds.has(state.selectedEdgeId)
+        ? state.selectedEdgeId
+        : null;
+
+    set((prev) => ({
+      graph: restoredGraph,
+      ...deriveSubtreeMeta(restoredGraph),
+      graphHistory: transition.history,
+      historyNonce: prev.historyNonce + 1,
+      selectedNodeId: nextSelectedNodeId,
+      selectedEdgeId: nextSelectedEdgeId,
+      editingNodeId: null,
+      synthesisState:
+        prev.synthesisState.status === "complete"
+          ? {
+              ...prev.synthesisState,
+              nodeCount: restoredGraph.nodes.length,
+              edgeCount: restoredGraph.edges.length,
+              groundedAnchorCount: countGroundedAnchors(restoredGraph),
+            }
+          : prev.synthesisState,
+      notice: nextNotice("info", "Đã làm lại thay đổi đồ thị."),
+    }));
+
+    persistGraphNow(restoredGraph);
+    return true;
+  },
+
+  editNode: (nodeId: string, patch: AtlasNodeEditPatch) => {
+    const state = get();
+    if (!state.graph) return false;
+
+    const existing = state.graph.nodes.find((n) => n.id === nodeId);
+    if (!existing) return false;
+
+    const result = updateAtlasNode(state.graph, nodeId, patch);
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return false;
+    }
+
+    const unchanged =
+      existing.data.title === result.node.data.title &&
+      existing.data.summary === result.node.data.summary &&
+      existing.data.kind === result.node.data.kind &&
+      existing.data.verbatimExcerpt === result.node.data.verbatimExcerpt &&
+      JSON.stringify(existing.data.keyPoints) ===
+        JSON.stringify(result.node.data.keyPoints) &&
+      JSON.stringify(existing.data.tags) === JSON.stringify(result.node.data.tags);
+
+    if (unchanged) {
+      set({ editingNodeId: null });
+      return true;
+    }
+
+    const previousSnapshot = cloneGraphSnapshot(state.graph);
+    set((prev) => ({
+      graph: result.graph,
+      ...deriveSubtreeMeta(result.graph),
+      graphHistory: pushGraphHistory(prev.graphHistory, previousSnapshot),
+      editingNodeId: null,
+      selectedNodeId: nodeId,
+      selectedEdgeId: null,
+      notice: nextNotice("success", `Đã cập nhật nút "${result.node.data.title}".`),
+    }));
+
+    persistGraphNow(result.graph);
+    return true;
+  },
+
+  addManualNode: (input) => {
+    const state = get();
+    const { activeDocument } = state;
+    const baseGraph =
+      state.graph && state.graph.nodes.length > 0
+        ? state.graph
+        : activeDocument
+          ? bootstrapEmptyGraph(activeDocument)
+          : null;
+
+    if (!baseGraph) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Hãy mở tài liệu hoặc Instant Demo trước khi thêm nút mới.",
+        ),
+      });
+      return null;
+    }
+
+    const previousSnapshot = state.graph
+      ? cloneGraphSnapshot(state.graph)
+      : null;
+
+    const parentId =
+      input?.parentId !== undefined ? input.parentId : state.selectedNodeId;
+
+    const result = addAtlasNode(baseGraph, {
+      ...input,
+      parentId,
+      pinnedPosition: input?.pinnedPosition ?? true,
+    });
+
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return null;
+    }
+
+    const shouldOpenEditor = input?.openEditor ?? true;
+    set((prev) => ({
+      graph: result.graph,
+      ...deriveSubtreeMeta(result.graph),
+      graphHistory: previousSnapshot
+        ? pushGraphHistory(prev.graphHistory, previousSnapshot)
+        : prev.graphHistory,
+      rightPaneTab: "canvas",
+      selectedNodeId: result.node.id,
+      selectedEdgeId: null,
+      editingNodeId: shouldOpenEditor ? result.node.id : null,
+      canvasFocusTarget: {
+        nodeId: result.node.id,
+        nonce: (prev.canvasFocusTarget?.nonce ?? 0) + 1,
+      },
+      synthesisState:
+        prev.synthesisState.status === "complete" || prev.synthesisState.status === "idle"
+          ? {
+              ...prev.synthesisState,
+              status: "complete",
+              nodeCount: result.graph.nodes.length,
+              edgeCount: result.graph.edges.length,
+              groundedAnchorCount: countGroundedAnchors(result.graph),
+            }
+          : prev.synthesisState,
+      notice: nextNotice("success", `Đã thêm nút "${result.node.data.title}".`),
+    }));
+
+    persistGraphNow(result.graph);
+    return result.node.id;
+  },
+
+  deleteNode: (nodeId: string) => {
+    const state = get();
+    if (!state.graph) return false;
+
+    const result = deleteAtlasNode(state.graph, nodeId);
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return false;
+    }
+
+    const previousSnapshot = cloneGraphSnapshot(state.graph);
+    const removedAnchorHit =
+      state.activeAnchor !== null &&
+      result.removedNode.data.anchors.some(
+        (a) => a.id === state.activeAnchor?.id,
+      );
+
+    set((prev) => ({
+      graph: result.graph,
+      ...deriveSubtreeMeta(result.graph),
+      graphHistory: pushGraphHistory(prev.graphHistory, previousSnapshot),
+      selectedNodeId: prev.selectedNodeId === nodeId ? null : prev.selectedNodeId,
+      selectedEdgeId:
+        prev.selectedEdgeId && result.removedEdgeIds.includes(prev.selectedEdgeId)
+          ? null
+          : prev.selectedEdgeId,
+      editingNodeId: prev.editingNodeId === nodeId ? null : prev.editingNodeId,
+      activeAnchor: removedAnchorHit ? null : prev.activeAnchor,
+      synthesisState:
+        prev.synthesisState.status === "complete"
+          ? {
+              ...prev.synthesisState,
+              nodeCount: result.graph.nodes.length,
+              edgeCount: result.graph.edges.length,
+              groundedAnchorCount: countGroundedAnchors(result.graph),
+            }
+          : prev.synthesisState,
+      notice: nextNotice(
+        "info",
+        `Đã xóa nút "${result.removedNode.data.title}" (Ctrl+Z để hoàn tác).`,
+      ),
+    }));
+
+    persistGraphNow(result.graph);
+    return true;
+  },
+
+  connectNodes: (
+    source: string,
+    target: string,
+    relation: AtlasEdgeRelation = "references",
+  ) => {
+    const state = get();
+    if (!state.graph) return false;
+
+    const result = connectAtlasNodes(state.graph, { source, target, relation });
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return false;
+    }
+
+    const previousSnapshot = cloneGraphSnapshot(state.graph);
+    set((prev) => ({
+      graph: result.graph,
+      ...deriveSubtreeMeta(result.graph),
+      graphHistory: pushGraphHistory(prev.graphHistory, previousSnapshot),
+      selectedEdgeId: result.edge.id,
+      selectedNodeId: null,
+      editingNodeId: null,
+      synthesisState:
+        prev.synthesisState.status === "complete"
+          ? {
+              ...prev.synthesisState,
+              edgeCount: result.graph.edges.length,
+            }
+          : prev.synthesisState,
+      notice: nextNotice(
+        "success",
+        "Đã tạo liên kết mới — bấm chọn cạnh để đổi loại quan hệ.",
+      ),
+    }));
+
+    persistGraphNow(result.graph);
+    return true;
+  },
+
+  updateEdgeRelation: (edgeId: string, relation: AtlasEdgeRelation) => {
+    const state = get();
+    if (!state.graph) return false;
+
+    const existing = state.graph.edges.find((e) => e.id === edgeId);
+    if (!existing) return false;
+    if ((existing.data?.relation ?? "hierarchy") === relation) return true;
+
+    const result = updateAtlasEdgeRelation(state.graph, edgeId, relation);
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return false;
+    }
+
+    const previousSnapshot = cloneGraphSnapshot(state.graph);
+    set((prev) => ({
+      graph: result.graph,
+      ...deriveSubtreeMeta(result.graph),
+      graphHistory: pushGraphHistory(prev.graphHistory, previousSnapshot),
+      selectedEdgeId: edgeId,
+    }));
+
+    persistGraphNow(result.graph);
+    return true;
+  },
+
+  deleteEdge: (edgeId: string) => {
+    const state = get();
+    if (!state.graph) return false;
+
+    const result = deleteAtlasEdge(state.graph, edgeId);
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return false;
+    }
+
+    const previousSnapshot = cloneGraphSnapshot(state.graph);
+    set((prev) => ({
+      graph: result.graph,
+      ...deriveSubtreeMeta(result.graph),
+      graphHistory: pushGraphHistory(prev.graphHistory, previousSnapshot),
+      selectedEdgeId: prev.selectedEdgeId === edgeId ? null : prev.selectedEdgeId,
+      synthesisState:
+        prev.synthesisState.status === "complete"
+          ? {
+              ...prev.synthesisState,
+              edgeCount: result.graph.edges.length,
+            }
+          : prev.synthesisState,
+      notice: nextNotice("info", "Đã xóa cạnh liên kết (Ctrl+Z để hoàn tác)."),
+    }));
+
+    persistGraphNow(result.graph);
+    return true;
+  },
+
+  createNodeFromSelection: ({ unitIndex, selectedText, fallbackRects }) => {
+    const state = get();
+    const { activeDocument, units } = state;
+    if (!activeDocument) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Chưa có tài liệu đang mở để tạo nút trích dẫn.",
+        ),
+      });
+      return null;
+    }
+
+    const unit = units.find((u) => u.unitIndex === unitIndex);
+    if (!unit) {
+      set({
+        notice: nextNotice("warning", "Không tìm thấy trang/slide nguồn tương ứng."),
+      });
+      return null;
+    }
+
+    const baseGraph =
+      state.graph && state.graph.nodes.length > 0
+        ? state.graph
+        : bootstrapEmptyGraph(activeDocument);
+
+    const previousSnapshot = state.graph
+      ? cloneGraphSnapshot(state.graph)
+      : null;
+
+    const unitKind = activeDocument.format === "pdf" ? "pdf-page" : "pptx-slide";
+    const result = createNodeFromSourceSelection({
+      graph: baseGraph,
+      documentId: activeDocument.id,
+      unit,
+      unitKind,
+      selectedText,
+      fallbackRects,
+      parentId: state.selectedNodeId,
+    });
+
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return null;
+    }
+
+    const unitLabel =
+      unitKind === "pptx-slide"
+        ? `sl. ${String(unit.unitIndex).padStart(2, "0")}`
+        : `p. ${unit.unitIndex}`;
+
+    set((prev) => ({
+      graph: result.graph,
+      ...deriveSubtreeMeta(result.graph),
+      graphHistory: previousSnapshot
+        ? pushGraphHistory(prev.graphHistory, previousSnapshot)
+        : prev.graphHistory,
+      rightPaneTab: "canvas",
+      selectedNodeId: result.node.id,
+      selectedEdgeId: null,
+      editingNodeId: null,
+      canvasFocusTarget: {
+        nodeId: result.node.id,
+        nonce: (prev.canvasFocusTarget?.nonce ?? 0) + 1,
+      },
+      ...(result.anchor
+        ? {
+            activeUnitIndex: result.anchor.unitIndex,
+            activeAnchor: result.anchor,
+            anchorPulseNonce: prev.anchorPulseNonce + 1,
+          }
+        : {}),
+      synthesisState:
+        prev.synthesisState.status === "complete" || prev.synthesisState.status === "idle"
+          ? {
+              ...prev.synthesisState,
+              status: "complete",
+              nodeCount: result.graph.nodes.length,
+              edgeCount: result.graph.edges.length,
+              groundedAnchorCount: countGroundedAnchors(result.graph),
+            }
+          : prev.synthesisState,
+      notice: nextNotice(
+        "success",
+        result.anchor
+          ? `Đã tạo nút trích dẫn mới từ ${unitLabel} (${Math.round(result.anchor.confidence * 100)}% tọa độ 0..1).`
+          : `Đã tạo nút trích dẫn mới từ ${unitLabel}.`,
+      ),
+    }));
+
+    persistGraphNow(result.graph);
+    return result.node.id;
   },
 
   setAtlasLanguage: (language: AtlasLanguage) => {
@@ -1746,9 +2317,20 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       set((state) => ({
         graph: finalGraph,
         ...deriveSubtreeMeta(finalGraph),
+        graphHistory:
+          previousGraph &&
+          previousGraph.documentId === activeDocument.id &&
+          previousGraph.nodes.length > 0
+            ? pushGraphHistory(
+                state.graphHistory,
+                cloneGraphSnapshot(previousGraph),
+              )
+            : createGraphHistory(),
         graphHasSavedViewport: false,
         layoutNonce: state.layoutNonce + 1,
         selectedNodeId: finalGraph.nodes[0]?.id ?? null,
+        selectedEdgeId: null,
+        editingNodeId: null,
         expandingNodeId: null,
         freeTrialQuota: isFreeTrialRun
           ? patchQuotaRemaining(state.freeTrialQuota, mode, result.quotaRemaining)
@@ -2126,8 +2708,14 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       set((state) => ({
         graph: finalGraph,
         ...deriveSubtreeMeta(finalGraph),
+        graphHistory: pushGraphHistory(
+          state.graphHistory,
+          cloneGraphSnapshot(baseGraph),
+        ),
         expandingNodeId: null,
         selectedNodeId: mergedFinal.addedNodeIds[0] ?? focusNodeId,
+        selectedEdgeId: null,
+        editingNodeId: null,
         freeTrialQuota: isFreeTrialRun
           ? patchQuotaRemaining(state.freeTrialQuota, "expand", result.quotaRemaining)
           : state.freeTrialQuota,
@@ -2379,6 +2967,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         navigationNonce: state.navigationNonce + 1,
         activeAnchor: null,
         selectedNodeId: importedGraph.nodes[0]?.id ?? null,
+        selectedEdgeId: null,
+        editingNodeId: null,
+        graphHistory: createGraphHistory(),
         notice: nextNotice(
           "success",
           `Đã nhập "${importedDoc.title}" (${importedGraph.nodes.length} nút) vào IndexedDB${

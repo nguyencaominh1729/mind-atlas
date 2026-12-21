@@ -7,9 +7,42 @@ import {
   getSmoothStepPath,
   type EdgeProps,
 } from "@xyflow/react";
+import { Trash2 } from "lucide-react";
 import { memo, useState } from "react";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type { AtlasEdgeRelation, AtlasFlowEdge } from "@/types/atlas";
+
+const RELATION_OPTIONS: ReadonlyArray<{
+  value: AtlasEdgeRelation;
+  label: string;
+  dotClass: string;
+  activeClass: string;
+}> = [
+  {
+    value: "hierarchy",
+    label: "Hierarchy",
+    dotClass: "bg-[#8C8A84]",
+    activeClass: "border-border-strong bg-surface-subtle text-text-primary",
+  },
+  {
+    value: "supports",
+    label: "Supports",
+    dotClass: "bg-accent-sage",
+    activeClass: "border-accent-sage/70 bg-surface-subtle text-accent-sage",
+  },
+  {
+    value: "contrasts",
+    label: "Contrasts",
+    dotClass: "bg-accent-terracotta",
+    activeClass: "border-accent-terracotta/70 bg-surface-subtle text-accent-terracotta",
+  },
+  {
+    value: "references",
+    label: "References",
+    dotClass: "bg-accent-amber",
+    activeClass: "border-border-accent bg-accent-amber-soft text-accent-amber",
+  },
+];
 
 const RELATION_LABEL_FALLBACK: Record<AtlasEdgeRelation, string> = {
   hierarchy: "HIERARCHY",
@@ -44,6 +77,8 @@ function SemanticEdgeComponent({
   const isNearSelection = useAtlasStore(
     (s) => s.selectedNodeId === source || s.selectedNodeId === target,
   );
+  const updateEdgeRelation = useAtlasStore((s) => s.updateEdgeRelation);
+  const deleteEdge = useAtlasStore((s) => s.deleteEdge);
 
   const relation: AtlasEdgeRelation = data?.relation ?? "hierarchy";
   const isActive = Boolean(selected) || hovered || isNearSelection;
@@ -146,7 +181,65 @@ function SemanticEdgeComponent({
         onMouseLeave={() => setHovered(false)}
       />
 
-      {shouldShowLabel ? (
+      {selected ? (
+        <EdgeLabelRenderer>
+          <div
+            data-testid="edge-relation-toolbar"
+            style={{
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            role="toolbar"
+            aria-label="Đổi loại cạnh hoặc xóa liên kết"
+            className="nodrag nopan nokey pointer-events-auto absolute z-30 flex items-center gap-0.5 rounded-[6px] border border-border-accent bg-surface-overlay p-1 shadow-[0_12px_28px_rgba(0,0,0,0.55)]"
+          >
+            {RELATION_OPTIONS.map((opt) => {
+              const isCurrent = relation === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  data-testid={`edge-relation-${opt.value}`}
+                  aria-pressed={isCurrent}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    updateEdgeRelation(id, opt.value);
+                  }}
+                  className={`nodrag nokey inline-flex h-6 items-center gap-1 rounded-[4px] border px-1.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.05em] transition-colors ${
+                    isCurrent
+                      ? opt.activeClass
+                      : "border-transparent text-text-tertiary hover:bg-surface-subtle hover:text-text-primary"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${opt.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+            <span
+              className="mx-0.5 h-3.5 border-l border-border-hairline"
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              data-testid="edge-delete-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                deleteEdge(id);
+              }}
+              aria-label="Xóa cạnh liên kết"
+              title="Xóa cạnh (Delete)"
+              className="nodrag nokey inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-text-tertiary transition-colors hover:bg-status-danger/15 hover:text-status-danger"
+            >
+              <Trash2 className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        </EdgeLabelRenderer>
+      ) : shouldShowLabel ? (
         <EdgeLabelRenderer>
           <div
             style={{

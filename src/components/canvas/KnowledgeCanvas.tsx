@@ -10,6 +10,7 @@ import {
   ReactFlowProvider,
   useReactFlow,
   useViewportStore,
+  type Connection,
   type EdgeTypes,
   type NodeTypes,
   type OnNodeDrag,
@@ -104,12 +105,20 @@ function KnowledgeCanvasInner() {
   const graph = useAtlasStore((s) => s.graph);
   const graphHasSavedViewport = useAtlasStore((s) => s.graphHasSavedViewport);
   const layoutNonce = useAtlasStore((s) => s.layoutNonce);
+  const historyNonce = useAtlasStore((s) => s.historyNonce);
   const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
+  const selectedEdgeId = useAtlasStore((s) => s.selectedEdgeId);
+  const editingNodeId = useAtlasStore((s) => s.editingNodeId);
   const canvasFocusTarget = useAtlasStore((s) => s.canvasFocusTarget);
   const canvasCommand = useAtlasStore((s) => s.canvasCommand);
   const rightPaneTab = useAtlasStore((s) => s.rightPaneTab);
 
   const selectNode = useAtlasStore((s) => s.selectNode);
+  const selectEdge = useAtlasStore((s) => s.selectEdge);
+  const setEditingNodeId = useAtlasStore((s) => s.setEditingNodeId);
+  const connectNodes = useAtlasStore((s) => s.connectNodes);
+  const deleteNode = useAtlasStore((s) => s.deleteNode);
+  const deleteEdge = useAtlasStore((s) => s.deleteEdge);
   const focusAnchorFromNode = useAtlasStore((s) => s.focusAnchorFromNode);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
   const toggleNodeCollapse = useAtlasStore((s) => s.toggleNodeCollapse);
@@ -138,6 +147,7 @@ function KnowledgeCanvasInner() {
 
   const initializedKeyRef = useRef<string | null>(null);
   const lastLayoutNonceRef = useRef<number>(layoutNonce);
+  const lastHistoryNonceRef = useRef<number>(historyNonce);
   const lastFocusNonceRef = useRef<number>(0);
   const lastCommandNonceRef = useRef<number>(0);
 
@@ -160,7 +170,13 @@ function KnowledgeCanvasInner() {
     return visibleSubgraph.nodes.map((node) => {
       const overlay = nodeOverlays[node.id];
       const selected = node.id === selectedNodeId;
-      if (!overlay && Boolean(node.selected) === selected) {
+      const isEditing = node.id === editingNodeId;
+      const nextZIndex = isEditing ? 1000 : undefined;
+      if (
+        !overlay &&
+        Boolean(node.selected) === selected &&
+        node.zIndex === nextZIndex
+      ) {
         return node;
       }
       return {
@@ -168,13 +184,20 @@ function KnowledgeCanvasInner() {
         position: overlay?.position ?? node.position,
         measured: overlay?.measured ?? node.measured,
         selected,
+        zIndex: nextZIndex,
       };
     });
-  }, [visibleSubgraph.nodes, nodeOverlays, selectedNodeId]);
+  }, [visibleSubgraph.nodes, nodeOverlays, selectedNodeId, editingNodeId]);
 
   const flowEdges = useMemo<AtlasFlowEdge[]>(
-    () => visibleSubgraph.edges,
-    [visibleSubgraph.edges],
+    () =>
+      visibleSubgraph.edges.map((edge) => {
+        const selected = edge.id === selectedEdgeId;
+        return Boolean(edge.selected) === selected
+          ? edge
+          : { ...edge, selected };
+      }),
+    [visibleSubgraph.edges, selectedEdgeId],
   );
 
   const pinnedCount = useMemo(() => {
@@ -213,6 +236,21 @@ function KnowledgeCanvasInner() {
 
     return () => window.cancelAnimationFrame(rafId);
   }, [graph, graphHasSavedViewport, fitView, setViewport, syncZoomTier]);
+
+  // Clear transient drag overlays when Undo/Redo restores historical node coordinates
+  useEffect(() => {
+    if (historyNonce === lastHistoryNonceRef.current) return;
+    lastHistoryNonceRef.current = historyNonce;
+    setNodeOverlays((prev) => {
+      const next: Record<string, NodeOverlayState> = {};
+      for (const [id, state] of Object.entries(prev)) {
+        if (state.measured) {
+          next[id] = { measured: state.measured };
+        }
+      }
+      return next;
+    });
+  }, [historyNonce]);
 
   // Reframe cleanly after an explicit Re-layout All or completed synthesis
   useEffect(() => {
@@ -294,15 +332,33 @@ function KnowledgeCanvasInner() {
     return () => window.cancelAnimationFrame(rafId);
   }, [canvasCommand, fitView, syncZoomTier, zoomTo]);
 
-  // Full Canvas keyboard navigation: Arrows, Enter, Space, E, F, 0, +, -
+  // Full Canvas keyboard navigation: Arrows, Enter, Space, E, F, 0, +, -, Delete/Backspace
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (rightPaneTab !== "canvas") return;
+      if (editingNodeId !== null) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
       if (document.querySelector("dialog[open]")) return;
 
       const key = event.key;
+
+      // Delete or Backspace deletes selected edge or selected node (protecting sole root)
+      if (key === "Delete" || key === "Backspace") {
+        const targetEl = event.target instanceof HTMLElement ? event.target : null;
+        if (targetEl?.closest("button, a[href], summary")) return;
+        if (selectedEdgeId) {
+          event.preventDefault();
+          deleteEdge(selectedEdgeId);
+          return;
+        }
+        if (selectedNodeId) {
+          event.preventDefault();
+          deleteNode(selectedNodeId);
+          return;
+        }
+        return;
+      }
 
       if (key === "0" || key === "f" || key === "F") {
         event.preventDefault();
@@ -406,14 +462,18 @@ function KnowledgeCanvasInner() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     rightPaneTab,
+    editingNodeId,
     flowNodes,
     flowEdges,
     selectedNodeId,
+    selectedEdgeId,
     visibleSubgraph.collapsibleNodeIds,
     fitView,
     zoomIn,
     zoomOut,
     selectNode,
+    deleteNode,
+    deleteEdge,
     getNode,
     getZoom,
     setCenter,
@@ -484,9 +544,26 @@ function KnowledgeCanvasInner() {
     [selectNode],
   );
 
+  const handleEdgeClick = useCallback(
+    (_event: React.MouseEvent, edge: AtlasFlowEdge) => {
+      selectEdge(edge.id);
+    },
+    [selectEdge],
+  );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      if (!connection.source || !connection.target) return;
+      connectNodes(connection.source, connection.target, "references");
+    },
+    [connectNodes],
+  );
+
   const handlePaneClick = useCallback(() => {
     selectNode(null);
-  }, [selectNode]);
+    selectEdge(null);
+    setEditingNodeId(null);
+  }, [selectNode, selectEdge, setEditingNodeId]);
 
   const handleMoveEnd = useCallback(
     (_event: MouseEvent | TouchEvent | null, viewport: Viewport) => {
@@ -603,16 +680,24 @@ function KnowledgeCanvasInner() {
         defaultViewport={DEFAULT_VIEWPORT}
         minZoom={0.2}
         maxZoom={2.2}
-        nodesConnectable={false}
+        nodesConnectable
         elementsSelectable
         nodesDraggable
+        deleteKeyCode={null}
         panOnScroll={false}
         zoomOnScroll
         zoomOnDoubleClick={false}
+        connectionLineStyle={{
+          stroke: "#E59A3C",
+          strokeWidth: 1.5,
+          strokeDasharray: "3 3",
+        }}
         proOptions={{ hideAttribution: true }}
         onNodesChange={handleNodesChange}
         onNodeDragStop={handleNodeDragStop}
         onNodeClick={handleNodeClick}
+        onEdgeClick={handleEdgeClick}
+        onConnect={handleConnect}
         onPaneClick={handlePaneClick}
         onMoveEnd={handleMoveEnd}
       >

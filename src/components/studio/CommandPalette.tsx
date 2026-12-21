@@ -15,9 +15,14 @@ import {
   Maximize2,
   Network,
   PanelLeft,
+  Pencil,
   Play,
+  Plus,
   Presentation,
+  Redo2,
   Search,
+  Trash2,
+  Undo2,
   Upload,
   X,
   ZoomIn,
@@ -47,6 +52,11 @@ type PaletteAction =
   | { type: "expand"; nodeId: string }
   | { type: "fit" }
   | { type: "relayout" }
+  | { type: "undo" }
+  | { type: "redo" }
+  | { type: "add-node" }
+  | { type: "edit-node"; nodeId: string }
+  | { type: "delete-node"; nodeId: string }
   | { type: "toggle-reader" }
   | { type: "tab"; tab: "canvas" | "outline" | "bench" }
   | { type: "byok" }
@@ -64,7 +74,29 @@ interface PaletteItem {
   nodeKind?: AtlasNodeKind;
   disabled?: boolean;
   keywords: string;
-  icon: "node" | "demo" | "pdf" | "pptx" | "generate" | "expand" | "fit" | "relayout" | "zoom" | "reader" | "canvas" | "outline" | "bench" | "key" | "json" | "md" | "import";
+  icon:
+    | "node"
+    | "demo"
+    | "pdf"
+    | "pptx"
+    | "generate"
+    | "expand"
+    | "fit"
+    | "relayout"
+    | "undo"
+    | "redo"
+    | "add-node"
+    | "edit-node"
+    | "delete-node"
+    | "zoom"
+    | "reader"
+    | "canvas"
+    | "outline"
+    | "bench"
+    | "key"
+    | "json"
+    | "md"
+    | "import";
   action: PaletteAction;
 }
 
@@ -114,6 +146,8 @@ export function CommandPalette({
   const isDemoMode = useAtlasStore((s) => s.isDemoMode);
   const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
   const synthesisStatus = useAtlasStore((s) => s.synthesisState.status);
+  const canUndo = useAtlasStore((s) => s.graphHistory.past.length > 0);
+  const canRedo = useAtlasStore((s) => s.graphHistory.future.length > 0);
 
   const focusNodeInCanvas = useAtlasStore((s) => s.focusNodeInCanvas);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
@@ -124,6 +158,11 @@ export function CommandPalette({
   const requestCanvasFit = useAtlasStore((s) => s.requestCanvasFit);
   const requestCanvasZoomTier = useAtlasStore((s) => s.requestCanvasZoomTier);
   const relayoutGraph = useAtlasStore((s) => s.relayoutGraph);
+  const undoGraph = useAtlasStore((s) => s.undoGraph);
+  const redoGraph = useAtlasStore((s) => s.redoGraph);
+  const addManualNode = useAtlasStore((s) => s.addManualNode);
+  const setEditingNodeId = useAtlasStore((s) => s.setEditingNodeId);
+  const deleteNode = useAtlasStore((s) => s.deleteNode);
   const setRightPaneTab = useAtlasStore((s) => s.setRightPaneTab);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
   const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
@@ -316,7 +355,76 @@ export function CommandPalette({
       }),
     );
 
+    const isSelectedSoleRoot =
+      selectedNode?.data.kind === "root" &&
+      (graph?.nodes.filter((n) => n.data.kind === "root").length ?? 0) <= 1;
+
     const actionItems: PaletteItem[] = [
+      {
+        id: "cmd:undo",
+        group: "actions",
+        title: "Hoàn tác thao tác đồ thị (Undo)",
+        subtitle: canUndo
+          ? "Khôi phục trạng thái đồ thị trước thao tác vừa thực hiện"
+          : "Chưa có thao tác nào trong lịch sử hoàn tác",
+        shortcut: "Ctrl+Z",
+        keywords: "undo hoan tac quay lai lich su ctrl z",
+        icon: "undo",
+        disabled: !canUndo || isStreaming,
+        action: { type: "undo" },
+      },
+      {
+        id: "cmd:redo",
+        group: "actions",
+        title: "Làm lại thao tác đồ thị (Redo)",
+        subtitle: canRedo
+          ? "Áp dụng lại thao tác vừa hoàn tác trên đồ thị"
+          : "Chưa có thao tác nào để làm lại",
+        shortcut: "Ctrl+Y",
+        keywords: "redo lam lai tien toi lich su ctrl y shift z",
+        icon: "redo",
+        disabled: !canRedo || isStreaming,
+        action: { type: "redo" },
+      },
+      {
+        id: "cmd:add-node",
+        group: "actions",
+        title: "Thêm nút tri thức mới",
+        subtitle: selectedNode
+          ? `Tạo nút con thủ công nối từ "${selectedNode.data.title}"`
+          : "Tạo nút thủ công mới gắn vào bản đồ hiện tại",
+        keywords: "them nut moi add node tao thu cong manual",
+        icon: "add-node",
+        disabled: !hasGraphNodes || isStreaming,
+        action: { type: "add-node" },
+      },
+      {
+        id: "cmd:edit-node",
+        group: "actions",
+        title: selectedNode
+          ? `Sửa nút đang chọn: ${selectedNode.data.title}`
+          : "Sửa nút đang chọn",
+        subtitle: "Chỉnh sửa tiêu đề, tóm tắt, loại nút, key points và tags",
+        keywords: "sua nut edit node chinh sua tieu de tom tat",
+        icon: "edit-node",
+        disabled: !selectedNode || isStreaming,
+        action: { type: "edit-node", nodeId: selectedNode?.id ?? "" },
+      },
+      {
+        id: "cmd:delete-node",
+        group: "actions",
+        title: selectedNode
+          ? `Xóa nút đang chọn: ${selectedNode.data.title}`
+          : "Xóa nút đang chọn",
+        subtitle: isSelectedSoleRoot
+          ? "Không thể xóa nút gốc (Root) duy nhất của bản đồ"
+          : "Xóa nút và toàn bộ cạnh liên kết tới nút này (có thể Ctrl+Z)",
+        shortcut: "Del",
+        keywords: "xoa nut delete remove node",
+        icon: "delete-node",
+        disabled: !selectedNode || isSelectedSoleRoot || isStreaming,
+        action: { type: "delete-node", nodeId: selectedNode?.id ?? "" },
+      },
       {
         id: "cmd:generate",
         group: "actions",
@@ -460,6 +568,8 @@ export function CommandPalette({
     hasUnits,
     isStreaming,
     synthesisStatus,
+    canUndo,
+    canRedo,
   ]);
 
   const executeItem = useCallback(
@@ -502,6 +612,25 @@ export function CommandPalette({
           setRightPaneTab("canvas");
           void relayoutGraph({ resetPinned: true });
           break;
+        case "undo":
+          undoGraph();
+          break;
+        case "redo":
+          redoGraph();
+          break;
+        case "add-node":
+          setRightPaneTab("canvas");
+          addManualNode({ parentId: selectedNodeId, openEditor: true });
+          break;
+        case "edit-node":
+          if (action.nodeId) {
+            setRightPaneTab("canvas");
+            setEditingNodeId(action.nodeId);
+          }
+          break;
+        case "delete-node":
+          if (action.nodeId) deleteNode(action.nodeId);
+          break;
         case "toggle-reader":
           onToggleReader();
           break;
@@ -534,6 +663,12 @@ export function CommandPalette({
       expandNode,
       requestCanvasFit,
       relayoutGraph,
+      undoGraph,
+      redoGraph,
+      addManualNode,
+      selectedNodeId,
+      setEditingNodeId,
+      deleteNode,
       setRightPaneTab,
       onToggleReader,
       setByokModalOpen,
@@ -647,6 +782,16 @@ export function CommandPalette({
         return <Maximize2 className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
       case "relayout":
         return <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "undo":
+        return <Undo2 className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "redo":
+        return <Redo2 className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "add-node":
+        return <Plus className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.6} aria-hidden="true" />;
+      case "edit-node":
+        return <Pencil className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "delete-node":
+        return <Trash2 className="h-3.5 w-3.5 shrink-0 text-status-danger" strokeWidth={1.5} aria-hidden="true" />;
       case "zoom":
         return <ZoomIn className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
       case "reader":

@@ -10,10 +10,14 @@ import {
   HelpCircle,
   Layers,
   Loader2,
+  Pencil,
   Pin,
+  Plus,
   Quote,
+  Trash2,
 } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
+import { AtlasNodeEditor } from "@/components/canvas/AtlasNodeEditor";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type {
   AtlasFlowNode,
@@ -93,6 +97,17 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   // never subscribes to continuous float zoom, preserving 60fps during pan/zoom.
   const zoomTier = useAtlasStore((s) => s.zoomTier);
   const isSelected = useAtlasStore((s) => s.selectedNodeId === id);
+  const isEditing = useAtlasStore((s) => s.editingNodeId === id);
+  const isSoleRoot = useAtlasStore((s) => {
+    if (data.kind !== "root") return false;
+    const nodes = s.graph?.nodes;
+    if (!nodes) return true;
+    let count = 0;
+    for (const n of nodes) {
+      if (n.data.kind === "root") count++;
+    }
+    return count <= 1;
+  });
   const activeAnchorIdOnNode = useAtlasStore((s) => {
     const aid = s.activeAnchor?.id;
     if (!aid) return null;
@@ -106,6 +121,10 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   const focusAnchorFromNode = useAtlasStore((s) => s.focusAnchorFromNode);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
   const selectNode = useAtlasStore((s) => s.selectNode);
+  const setEditingNodeId = useAtlasStore((s) => s.setEditingNodeId);
+  const editNode = useAtlasStore((s) => s.editNode);
+  const addManualNode = useAtlasStore((s) => s.addManualNode);
+  const deleteNode = useAtlasStore((s) => s.deleteNode);
   const toggleNodeCollapse = useAtlasStore((s) => s.toggleNodeCollapse);
   const expandNode = useAtlasStore((s) => s.expandNode);
 
@@ -172,6 +191,79 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
     void expandNode(id);
   };
 
+  const handleOpenEdit = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    setEditingNodeId(id);
+  };
+
+  const handleAddChildNode = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    addManualNode({ parentId: id, openEditor: true });
+  };
+
+  const handleDeleteNode = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (isSoleRoot) return;
+    deleteNode(id);
+  };
+
+  const handleCardDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
+    if (zoomTier === "macro" || isEditing) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "button, input, textarea, select, a[href], [data-node-editor]",
+      )
+    ) {
+      return;
+    }
+    event.stopPropagation();
+    setEditingNodeId(id);
+  };
+
+  const quickEditControls = (
+    <div
+      className={`flex items-center gap-0.5 transition-opacity duration-100 ${
+        isSelected
+          ? "opacity-100"
+          : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+      }`}
+    >
+      <button
+        type="button"
+        data-testid="node-edit-btn"
+        onClick={handleOpenEdit}
+        aria-label={`Sửa nút "${data.title}"`}
+        title="Sửa nút (Double-click)"
+        className="nodrag nokey inline-flex h-6 w-6 items-center justify-center rounded-[4px] border border-transparent text-text-tertiary transition-colors hover:border-border-default hover:bg-surface-subtle hover:text-accent-amber"
+      >
+        <Pencil className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        data-testid="node-add-child-btn"
+        onClick={handleAddChildNode}
+        aria-label={`Thêm nút con cho "${data.title}"`}
+        title="Thêm nút con"
+        className="nodrag nokey inline-flex h-6 w-6 items-center justify-center rounded-[4px] border border-transparent text-text-tertiary transition-colors hover:border-border-default hover:bg-surface-subtle hover:text-text-primary"
+      >
+        <Plus className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
+      </button>
+      {!isSoleRoot ? (
+        <button
+          type="button"
+          data-testid="node-delete-btn"
+          onClick={handleDeleteNode}
+          aria-label={`Xóa nút "${data.title}"`}
+          title="Xóa nút (Delete)"
+          className="nodrag nokey inline-flex h-6 w-6 items-center justify-center rounded-[4px] border border-transparent text-text-tertiary transition-colors hover:border-status-danger/50 hover:bg-status-danger/10 hover:text-status-danger"
+        >
+          <Trash2 className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+
   return (
     <article
       data-node-id={id}
@@ -179,20 +271,34 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
       data-zoom-tier={zoomTier}
       data-pinned={isPinned ? "true" : "false"}
       data-collapsed={isCollapsed ? "true" : "false"}
+      data-editing={isEditing ? "true" : "false"}
+      onDoubleClick={handleCardDoubleClick}
       aria-label={`${kindStyle.eyebrow}: ${data.title}`}
-      className={`group relative rounded-[8px] border text-left transition-colors duration-150 [contain:layout_style] ${kindStyle.widthClass} ${kindStyle.accentRuleClass} ${borderClass} ${surfaceClass}`}
+      className={`group relative rounded-[8px] border text-left transition-colors duration-150 ${
+        isEditing
+          ? "w-[336px] border-border-accent bg-surface-overlay shadow-[0_14px_38px_rgba(0,0,0,0.55)]"
+          : `[contain:layout_style] ${kindStyle.widthClass} ${borderClass} ${surfaceClass}`
+      } ${kindStyle.accentRuleClass}`}
     >
-      {/* Left target handle (omitted on document root) */}
-      {data.kind !== "root" ? (
-        <Handle
-          type="target"
-          position={Position.Left}
-          className="!h-2 !w-2 !border !border-border-strong !bg-surface-overlay"
+      {/* Left target handle (enabled on all nodes so manual links can target root too) */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="!h-2.5 !w-2.5 !border !border-border-strong !bg-surface-overlay transition-colors hover:!border-accent-amber hover:!bg-accent-amber"
+      />
+
+      {isEditing ? (
+        <AtlasNodeEditor
+          nodeId={id}
+          data={data}
+          isSoleRoot={isSoleRoot}
+          onSave={(patch) => editNode(id, patch)}
+          onCancel={() => setEditingNodeId(null)}
         />
       ) : null}
 
       {/* Tier 1: MACRO (< 0.50) — minimal DOM, scannable structural overview */}
-      {zoomTier === "macro" ? (
+      {!isEditing && zoomTier === "macro" ? (
         <div className="px-3.5 py-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em]">
@@ -267,7 +373,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
       ) : null}
 
       {/* Tier 2: MESO (0.50 – 1.05) — default studio reading card */}
-      {zoomTier === "meso" ? (
+      {!isEditing && zoomTier === "meso" ? (
         <div className="p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -288,6 +394,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {quickEditControls}
               {isPinned ? (
                 <span
                   title="Vị trí nút đã được ghim thủ công"
@@ -440,7 +547,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
       ) : null}
 
       {/* Tier 3: MICRO (>= 1.05) — deep evidence, keyPoints, verbatim Newsreader quote, all anchors */}
-      {zoomTier === "micro" ? (
+      {!isEditing && zoomTier === "micro" ? (
         <div className="flex max-h-[272px] flex-col p-3">
           <div className="flex shrink-0 items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -461,6 +568,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {quickEditControls}
               {isPinned ? (
                 <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
                   <Pin className="h-2.5 w-2.5" strokeWidth={1.6} aria-hidden="true" />
@@ -649,7 +757,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
       <Handle
         type="source"
         position={Position.Right}
-        className="!h-2 !w-2 !border !border-border-strong !bg-surface-overlay"
+        className="!h-2.5 !w-2.5 !border !border-border-strong !bg-surface-overlay transition-colors hover:!border-accent-amber hover:!bg-accent-amber"
       />
     </article>
   );

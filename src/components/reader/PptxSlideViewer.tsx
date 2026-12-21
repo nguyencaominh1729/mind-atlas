@@ -210,6 +210,7 @@ export function PptxSlideViewer({
 
               {/* Structural Slide Frame honoring exact OOXML aspectRatio */}
               <div
+                data-reader-stage-unit={unit.unitIndex}
                 style={{
                   width: `${slideWidth}px`,
                   aspectRatio: String(unit.aspectRatio || 16 / 9),
@@ -268,7 +269,7 @@ export function PptxSlideViewer({
                         width: `${Math.max(span.rect.w * 100, 4)}%`,
                         minHeight: `${Math.max(span.rect.h * 100, 2)}%`,
                       }}
-                      className={`absolute overflow-hidden px-1 py-0.5 leading-[1.35] ${
+                      className={`absolute overflow-hidden px-1 py-0.5 leading-[1.35] select-text cursor-text selection:bg-accent-amber/30 selection:text-text-primary ${
                         isLikelyTitle
                           ? "font-editorial text-[14px] font-medium text-text-primary"
                           : "text-[11px] text-text-secondary"
@@ -315,7 +316,7 @@ export function PptxSlideViewer({
                       SL. {String(unit.unitIndex).padStart(2, "0")}
                     </span>
                   </summary>
-                  <div className="border-t border-border-hairline px-3 py-2.5 text-[12.5px] leading-[1.55] whitespace-pre-wrap text-text-secondary">
+                  <div className="border-t border-border-hairline px-3 py-2.5 text-[12.5px] leading-[1.55] whitespace-pre-wrap text-text-secondary select-text selection:bg-accent-amber/30 selection:text-text-primary">
                     {unit.speakerNotes}
                   </div>
                 </details>

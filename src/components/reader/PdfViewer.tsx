@@ -148,6 +148,7 @@ function PdfPageStage({
       </div>
 
       <div
+        data-reader-stage-unit={unit.unitIndex}
         style={{ width: `${pageWidth}px`, height: `${pageHeight}px` }}
         className={`relative overflow-hidden rounded-[6px] border bg-surface-elevated ${
           hasAnchorOnPage ? "border-border-accent" : "border-border-hairline"
@@ -160,6 +161,30 @@ function PdfPageStage({
             className="block"
             aria-label={`Trang PDF ${unit.unitIndex}`}
           />
+        ) : null}
+
+        {/* Transparent normalized 0..1 selectable text layer enabling highlight-to-node on PDF pages */}
+        {shouldRender && rendered && unit.spans.length > 0 ? (
+          <div
+            data-testid="pdf-text-layer"
+            className="absolute inset-0 z-10 overflow-hidden select-text cursor-text"
+          >
+            {unit.spans.map((span, idx) => (
+              <span
+                key={`${unit.unitIndex}-pdfspan-${idx}-${span.start}`}
+                style={{
+                  left: `${span.rect.x * 100}%`,
+                  top: `${span.rect.y * 100}%`,
+                  width: `${Math.max(span.rect.w * 100, 0.5)}%`,
+                  height: `${Math.max(span.rect.h * 100, 1.2)}%`,
+                  fontSize: `${Math.max(8, Math.round(span.rect.h * pageHeight * 0.85))}px`,
+                }}
+                className="absolute overflow-hidden whitespace-pre leading-none text-transparent selection:bg-accent-amber/30 selection:text-transparent"
+              >
+                {span.text}{" "}
+              </span>
+            ))}
+          </div>
         ) : null}
 
         {!rendered ? (

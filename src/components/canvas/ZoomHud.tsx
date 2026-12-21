@@ -7,6 +7,8 @@ import {
   Maximize2,
   Minus,
   Plus,
+  Redo2,
+  Undo2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 import {
@@ -47,9 +49,16 @@ export function ZoomHud({
   const zoom = useViewportStore((s) => s.transform[2]);
   const zoomTier = useAtlasStore((s) => s.zoomTier);
   const isLayouting = useAtlasStore((s) => s.isLayouting);
+  const isStreaming = useAtlasStore((s) => s.synthesisState.status === "streaming");
+  const canUndo = useAtlasStore((s) => s.graphHistory.past.length > 0);
+  const canRedo = useAtlasStore((s) => s.graphHistory.future.length > 0);
+  const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
   const syncZoomTier = useAtlasStore((s) => s.syncZoomTier);
   const relayoutGraph = useAtlasStore((s) => s.relayoutGraph);
-  const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow<
+  const undoGraph = useAtlasStore((s) => s.undoGraph);
+  const redoGraph = useAtlasStore((s) => s.redoGraph);
+  const addManualNode = useAtlasStore((s) => s.addManualNode);
+  const { zoomIn, zoomOut, zoomTo, fitView, screenToFlowPosition } = useReactFlow<
     AtlasFlowNode,
     AtlasFlowEdge
   >();
@@ -144,6 +153,37 @@ export function ZoomHud({
     onAfterRelayout?.();
   }, [isLayouting, relayoutGraph, onAfterRelayout]);
 
+  const handleUndo = useCallback(() => {
+    if (!canUndo || isLayouting || isStreaming) return;
+    undoGraph();
+  }, [canUndo, isLayouting, isStreaming, undoGraph]);
+
+  const handleRedo = useCallback(() => {
+    if (!canRedo || isLayouting || isStreaming) return;
+    redoGraph();
+  }, [canRedo, isLayouting, isStreaming, redoGraph]);
+
+  const handleAddNode = useCallback(() => {
+    if (isStreaming) return;
+    let preferredPosition: { x: number; y: number } | undefined;
+    if (!selectedNodeId && typeof document !== "undefined") {
+      const canvasEl = document.querySelector<HTMLElement>("[data-testid='knowledge-canvas']");
+      if (canvasEl) {
+        const rect = canvasEl.getBoundingClientRect();
+        preferredPosition = screenToFlowPosition({
+          x: rect.left + rect.width * 0.5,
+          y: rect.top + rect.height * 0.45,
+        });
+      }
+    }
+    addManualNode({
+      parentId: selectedNodeId,
+      position: preferredPosition,
+      pinnedPosition: true,
+      openEditor: true,
+    });
+  }, [isStreaming, selectedNodeId, screenToFlowPosition, addManualNode]);
+
   const zoomPercent = Math.round((Number.isFinite(zoom) ? zoom : 0.8) * 100);
   const currentMeta = ZOOM_TIER_META[zoomTier];
 
@@ -231,6 +271,56 @@ export function ZoomHud({
         >
           <Maximize2 className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
           <span>Fit</span>
+        </button>
+      </div>
+
+      <span
+        role="separator"
+        aria-orientation="vertical"
+        className="mx-0.5 h-4 border-l border-border-hairline"
+      />
+
+      {/* Direct Graph Editing: Undo / Redo / + Thêm nút */}
+      <div
+        role="group"
+        aria-label="Lịch sử hoàn tác và thêm nút mới"
+        className="flex items-center gap-0.5"
+      >
+        <button
+          type="button"
+          data-testid="hud-undo-btn"
+          aria-disabled={!canUndo || isLayouting || isStreaming || undefined}
+          onClick={handleUndo}
+          aria-label="Hoàn tác thao tác đồ thị"
+          title="Hoàn tác (Ctrl+Z)"
+          className="inline-flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] text-text-secondary transition-colors duration-100 hover:bg-surface-subtle hover:text-text-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+        >
+          <Undo2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="hud-redo-btn"
+          aria-disabled={!canRedo || isLayouting || isStreaming || undefined}
+          onClick={handleRedo}
+          aria-label="Làm lại thao tác đồ thị"
+          title="Làm lại (Ctrl+Y / Ctrl+Shift+Z)"
+          className="inline-flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] text-text-secondary transition-colors duration-100 hover:bg-surface-subtle hover:text-text-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+        >
+          <Redo2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="hud-add-node-btn"
+          aria-disabled={isStreaming || undefined}
+          onClick={handleAddNode}
+          aria-label="Thêm nút tri thức mới vào đồ thị"
+          title="Thêm nút tri thức mới (gắn vào nút đang chọn hoặc gần khung nhìn)"
+          className="inline-flex min-h-[26px] items-center gap-1 rounded-[5px] border border-border-accent/70 bg-accent-amber-soft px-2 font-mono text-[10.5px] font-medium text-accent-amber transition-colors duration-100 hover:bg-accent-amber hover:text-text-on-accent aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+        >
+          <Plus className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+          <span>Thêm nút</span>
         </button>
       </div>
 
