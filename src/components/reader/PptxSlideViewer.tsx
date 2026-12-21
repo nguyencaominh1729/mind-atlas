@@ -2,43 +2,92 @@
 
 import { ChevronRight, Image as ImageIcon, StickyNote } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AnchorHighlightOverlay } from "@/components/reader/AnchorHighlightOverlay";
+import {
+  AnchorHighlightOverlay,
+  SearchHighlightOverlay,
+  type ReaderPageSearchHighlight,
+} from "@/components/reader/AnchorHighlightOverlay";
+import type { ActiveSearchScrollTarget } from "@/components/reader/PdfViewer";
 import { createPptxMediaSession } from "@/lib/parsers/pptx-parser";
+import {
+  computeReaderFitScale,
+  type ReaderSize,
+  type ReaderZoomMode,
+} from "@/lib/reader/reader-controls";
 import type { DocumentUnit, SourceAnchor, SourceUnitKind } from "@/types/atlas";
 
 interface PptxSlideViewerProps {
   blob?: Blob | null;
   units: DocumentUnit[];
   unitKind?: SourceUnitKind;
-  zoom: number;
+  zoomMode: ReaderZoomMode;
+  customZoom: number;
   activeUnitIndex: number;
   scrollRequestNonce: number;
   activeAnchor: SourceAnchor | null;
   anchorPulseNonce: number;
+  searchHighlightsByUnit?: ReadonlyMap<number, readonly ReaderPageSearchHighlight[]>;
+  activeSearchTarget?: ActiveSearchScrollTarget | null;
   onVisibleUnitChange: (unitIndex: number) => void;
+  onEffectiveZoomChange?: (scale: number) => void;
+  onWheelZoom?: (direction: "in" | "out") => void;
   onFocusActiveAnchorNode?: () => void;
 }
+
+const DEFAULT_SLIDE_BASE_WIDTH = 640;
+const WHEEL_ZOOM_COOLDOWN_MS = 70;
 
 export function PptxSlideViewer({
   blob,
   units,
   unitKind = "pptx-slide",
-  zoom,
+  zoomMode,
+  customZoom,
   activeUnitIndex,
   scrollRequestNonce,
   activeAnchor,
   anchorPulseNonce,
+  searchHighlightsByUnit,
+  activeSearchTarget,
   onVisibleUnitChange,
+  onEffectiveZoomChange,
+  onWheelZoom,
   onFocusActiveAnchorNode,
 }: PptxSlideViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const slideElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const ignoreObserverUntilRef = useRef<number>(0);
-  const [containerWidth, setContainerWidth] = useState<number>(480);
+  const lastWheelZoomAtRef = useRef<number>(0);
+  const [containerSize, setContainerSize] = useState<ReaderSize>({
+    width: 480,
+    height: 680,
+  });
   const [mediaState, setMediaState] = useState<{
     blob: Blob | null;
     urls: Record<string, string>;
   }>({ blob: null, urls: {} });
+
+  const baseSlideSize: ReaderSize = useMemo(() => {
+    const aspect = units[0]?.aspectRatio || 16 / 9;
+    return {
+      width: DEFAULT_SLIDE_BASE_WIDTH,
+      height: Math.max(200, Math.round(DEFAULT_SLIDE_BASE_WIDTH / aspect)),
+    };
+  }, [units]);
+
+  const effectiveScale = useMemo(() => {
+    if (zoomMode === "custom") {
+      return customZoom;
+    }
+    return computeReaderFitScale(zoomMode, containerSize, baseSlideSize, {
+      paddingX: 36,
+      paddingY: 64,
+    });
+  }, [zoomMode, customZoom, containerSize, baseSlideSize]);
+
+  useEffect(() => {
+    onEffectiveZoomChange?.(effectiveScale);
+  }, [effectiveScale, onEffectiveZoomChange]);
 
   const uniqueMediaPaths = useMemo(() => {
     const paths = new Set<string>();
@@ -89,16 +138,40 @@ export function PptxSlideViewer({
     const container = scrollContainerRef.current;
     if (!container || typeof ResizeObserver === "undefined") return;
 
-    const updateWidth = () => {
+    const updateSize = () => {
       if (container.clientWidth <= 0) return;
-      setContainerWidth(Math.max(260, container.clientWidth - 36));
+      setContainerSize({
+        width: container.clientWidth,
+        height: container.clientHeight,
+      });
     };
-    updateWidth();
+    updateSize();
 
-    const observer = new ResizeObserver(updateWidth);
+    const observer = new ResizeObserver(updateSize);
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
+
+  // Scoped Ctrl/Cmd + Wheel zoom inside Slide reader without affecting Canvas zoom
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || !onWheelZoom) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.deltaY === 0) return;
+
+      const now = Date.now();
+      if (now - lastWheelZoomAtRef.current < WHEEL_ZOOM_COOLDOWN_MS) return;
+      lastWheelZoomAtRef.current = now;
+      onWheelZoom(event.deltaY < 0 ? "in" : "out");
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    return () => container.removeEventListener("wheel", handleWheel);
+  }, [onWheelZoom]);
 
   useEffect(() => {
     const root = scrollContainerRef.current;
@@ -139,7 +212,19 @@ export function PptxSlideViewer({
     return () => observer.disconnect();
   }, [units, onVisibleUnitChange]);
 
-  const slideWidth = Math.max(260, Math.round(Math.min(containerWidth, 880) * zoom));
+  const slideWidth = Math.max(
+    220,
+    Math.round(baseSlideSize.width * effectiveScale),
+  );
+  const slideTypographyScale = slideWidth / DEFAULT_SLIDE_BASE_WIDTH;
+  const titleFontPx = Math.max(
+    8,
+    Math.round(21 * slideTypographyScale * 10) / 10,
+  );
+  const bodyFontPx = Math.max(
+    6.5,
+    Math.round(15.5 * slideTypographyScale * 10) / 10,
+  );
 
   useEffect(() => {
     if (scrollRequestNonce === 0) return;
@@ -150,7 +235,9 @@ export function PptxSlideViewer({
 
     const raf = window.requestAnimationFrame(() => {
       if (container.clientHeight <= 0) return;
-      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const reducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
       container.scrollTo({
         top: Math.max(0, target.offsetTop - 16),
         behavior: reducedMotion ? "auto" : "smooth",
@@ -195,9 +282,37 @@ export function PptxSlideViewer({
     };
   }, [activeAnchor, anchorPulseNonce, unitKind, slideWidth]);
 
+  // Scroll smoothly to active in-document search result
+  useEffect(() => {
+    if (!activeSearchTarget || activeSearchTarget.nonce === 0) return;
+    ignoreObserverUntilRef.current = Date.now() + 650;
+    const container = scrollContainerRef.current;
+    const target = slideElementsRef.current.get(activeSearchTarget.unitIndex);
+    if (!container || !target) return;
+
+    const raf = window.requestAnimationFrame(() => {
+      if (container.clientHeight <= 0) return;
+      const yRatio = activeSearchTarget.rect ? activeSearchTarget.rect.y : 0;
+      const targetTop =
+        target.offsetTop +
+        yRatio * target.clientHeight -
+        container.clientHeight * 0.3;
+      const reducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      container.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    });
+
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeSearchTarget]);
+
   return (
     <div
       ref={scrollContainerRef}
+      data-testid="pptx-viewer-scroll"
       className="studio-scroll relative h-full overflow-auto bg-surface-base px-4 py-5"
     >
       <div className="mx-auto flex w-fit flex-col items-center gap-6">
@@ -206,6 +321,8 @@ export function PptxSlideViewer({
             activeAnchor !== null &&
             activeAnchor.unitKind === unitKind &&
             activeAnchor.unitIndex === unit.unitIndex;
+          const searchHighlights =
+            searchHighlightsByUnit?.get(unit.unitIndex) ?? [];
 
           return (
             <div
@@ -234,6 +351,7 @@ export function PptxSlideViewer({
               {/* Structural Slide Frame honoring exact OOXML aspectRatio */}
               <div
                 data-reader-stage-unit={unit.unitIndex}
+                data-rotation={0}
                 style={{
                   width: `${slideWidth}px`,
                   aspectRatio: String(unit.aspectRatio || 16 / 9),
@@ -260,7 +378,9 @@ export function PptxSlideViewer({
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={resolvedUrl}
-                          alt={img.alt ?? `Hình minh họa slide ${unit.unitIndex}`}
+                          alt={
+                            img.alt ?? `Hình minh họa slide ${unit.unitIndex}`
+                          }
                           className="h-full w-full object-contain"
                         />
                       ) : (
@@ -290,12 +410,13 @@ export function PptxSlideViewer({
                         left: `${span.rect.x * 100}%`,
                         top: `${span.rect.y * 100}%`,
                         width: `${Math.max(span.rect.w * 100, 4)}%`,
-                        minHeight: `${Math.max(span.rect.h * 100, 2)}%`,
+                        height: `${Math.max(span.rect.h * 100, 2)}%`,
+                        fontSize: `${isLikelyTitle ? titleFontPx : bodyFontPx}px`,
                       }}
-                      className={`absolute overflow-hidden px-1 py-0.5 leading-[1.35] select-text cursor-text selection:bg-accent-amber/30 selection:text-text-primary ${
+                      className={`absolute overflow-hidden px-1 py-0.5 leading-[1.3] select-text cursor-text selection:bg-accent-amber/30 selection:text-text-primary ${
                         isLikelyTitle
-                          ? "font-editorial text-[14px] font-medium text-text-primary"
-                          : "text-[11px] text-text-secondary"
+                          ? "font-editorial font-medium text-text-primary"
+                          : "text-text-secondary"
                       }`}
                     >
                       {span.text}
@@ -303,10 +424,19 @@ export function PptxSlideViewer({
                   );
                 })}
 
-                {unit.spans.length === 0 && (!unit.media || unit.media.length === 0) ? (
+                {unit.spans.length === 0 &&
+                (!unit.media || unit.media.length === 0) ? (
                   <div className="flex h-full w-full items-center justify-center font-mono text-[11px] text-text-disabled">
                     Slide trống
                   </div>
+                ) : null}
+
+                {searchHighlights.length > 0 ? (
+                  <SearchHighlightOverlay
+                    highlights={searchHighlights}
+                    rotation={0}
+                    label={`Kết quả tìm kiếm tại slide ${unit.unitIndex}`}
+                  />
                 ) : null}
 
                 {hasAnchor && activeAnchor ? (

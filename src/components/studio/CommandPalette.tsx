@@ -20,6 +20,7 @@ import {
   Layers,
   Maximize2,
   Moon,
+  MoveHorizontal,
   Network,
   PanelLeft,
   PenTool,
@@ -28,6 +29,7 @@ import {
   Plus,
   Presentation,
   Redo2,
+  RotateCw,
   ScanText,
   Search,
   ShieldCheck,
@@ -71,6 +73,10 @@ type PaletteAction =
   | { type: "edit-node"; nodeId: string }
   | { type: "delete-node"; nodeId: string }
   | { type: "toggle-reader" }
+  | { type: "reader-open-search" }
+  | { type: "reader-toggle-drawer" }
+  | { type: "reader-rotate-cw" }
+  | { type: "reader-fit-width" }
   | { type: "toggle-theme" }
   | { type: "toggle-review" }
   | { type: "onboarding" }
@@ -113,6 +119,9 @@ interface PaletteItem {
     | "delete-node"
     | "zoom"
     | "reader"
+    | "reader-search"
+    | "reader-rotate"
+    | "reader-fit-width"
     | "theme"
     | "help"
     | "canvas"
@@ -174,6 +183,8 @@ export function CommandPalette({
   const documents = useAtlasStore((s) => s.documents);
   const activeDocument = useAtlasStore((s) => s.activeDocument);
   const activeBlob = useAtlasStore((s) => s.activeBlob);
+  const crossSourceDocuments = useAtlasStore((s) => s.crossSourceDocuments);
+  const activeReaderDocumentId = useAtlasStore((s) => s.activeReaderDocumentId);
   const units = useAtlasStore((s) => s.units);
   const graph = useAtlasStore((s) => s.graph);
   const isDemoMode = useAtlasStore((s) => s.isDemoMode);
@@ -194,6 +205,7 @@ export function CommandPalette({
   const expandNode = useAtlasStore((s) => s.expandNode);
   const requestCanvasFit = useAtlasStore((s) => s.requestCanvasFit);
   const requestCanvasZoomTier = useAtlasStore((s) => s.requestCanvasZoomTier);
+  const requestReaderCommand = useAtlasStore((s) => s.requestReaderCommand);
   const relayoutGraph = useAtlasStore((s) => s.relayoutGraph);
   const undoGraph = useAtlasStore((s) => s.undoGraph);
   const redoGraph = useAtlasStore((s) => s.redoGraph);
@@ -317,6 +329,22 @@ export function CommandPalette({
   const isOcrRunning = ocrStatus === "running";
   const hasGraphNodes = (graph?.nodes.length ?? 0) > 0;
   const hasUnits = Boolean(activeDocument && units.length > 0);
+  const activeReaderDocument = useMemo(() => {
+    if (
+      activeDocument?.workspaceKind === "cross" &&
+      crossSourceDocuments.length > 0
+    ) {
+      return (
+        crossSourceDocuments.find((doc) => doc.id === activeReaderDocumentId) ??
+        crossSourceDocuments[0] ??
+        activeDocument
+      );
+    }
+    return activeDocument;
+  }, [activeDocument, crossSourceDocuments, activeReaderDocumentId]);
+  const canRotatePdf = Boolean(
+    hasUnits && activeReaderDocument?.format === "pdf" && activeBlob,
+  );
   const scannedPageCount = useMemo(() => {
     if (activeDocument?.format !== "pdf" || units.length === 0) return 0;
     return detectScannedUnits(units).scannedIndices.length;
@@ -590,6 +618,54 @@ export function CommandPalette({
         action: { type: "toggle-reader" },
       },
       {
+        id: "cmd:reader-open-search",
+        group: "actions",
+        title: "Tìm trong tài liệu gốc",
+        subtitle:
+          "Mở thanh tìm kiếm văn bản (hỗ trợ tiếng Việt không dấu) ngay trong trình đọc",
+        keywords:
+          "tim trong tai lieu goc search find in document van ban pdf pptx reader",
+        icon: "reader-search",
+        disabled: !hasUnits,
+        action: { type: "reader-open-search" },
+      },
+      {
+        id: "cmd:reader-toggle-drawer",
+        group: "actions",
+        title: "Mở/Đóng danh sách trang",
+        subtitle:
+          "Hiển thị hoặc ẩn ngăn kéo điều hướng nhanh các trang và slide tài liệu",
+        keywords:
+          "mo dong danh sach trang slide page navigator drawer muc luc reader",
+        icon: "reader",
+        disabled: !hasUnits,
+        action: { type: "reader-toggle-drawer" },
+      },
+      {
+        id: "cmd:reader-rotate-cw",
+        group: "actions",
+        title: "Xoay trang PDF 90°",
+        subtitle: canRotatePdf
+          ? "Xoay trang PDF theo chiều kim đồng hồ 90° và giữ nguyên khớp highlight 0..1"
+          : "Chỉ khả dụng khi đang mở tệp PDF cục bộ",
+        keywords: "xoay trang pdf 90 do rotate clockwise reader",
+        icon: "reader-rotate",
+        disabled: !canRotatePdf,
+        action: { type: "reader-rotate-cw" },
+      },
+      {
+        id: "cmd:reader-fit-width",
+        group: "actions",
+        title: "Vừa chiều rộng trang đọc",
+        subtitle:
+          "Tự động căn chỉnh tỷ lệ trang đọc khớp gọn chiều rộng khung trình đọc",
+        keywords:
+          "vua chieu rong trang doc fit width zoom scale reader",
+        icon: "reader-fit-width",
+        disabled: !hasUnits,
+        action: { type: "reader-fit-width" },
+      },
+      {
         id: "cmd:tab-canvas",
         group: "actions",
         title: "Chuyển sang tab Bản đồ",
@@ -737,6 +813,7 @@ export function CommandPalette({
     selectedNode,
     hasGraphNodes,
     hasUnits,
+    canRotatePdf,
     isStreaming,
     isOcrRunning,
     scannedPageCount,
@@ -812,6 +889,18 @@ export function CommandPalette({
         case "toggle-reader":
           onToggleReader();
           break;
+        case "reader-open-search":
+          requestReaderCommand("open-search");
+          break;
+        case "reader-toggle-drawer":
+          requestReaderCommand("toggle-drawer");
+          break;
+        case "reader-rotate-cw":
+          requestReaderCommand("rotate-cw");
+          break;
+        case "reader-fit-width":
+          requestReaderCommand("fit-width");
+          break;
         case "toggle-theme":
           toggleTheme();
           break;
@@ -868,6 +957,7 @@ export function CommandPalette({
       runPdfOcr,
       expandNode,
       requestCanvasFit,
+      requestReaderCommand,
       relayoutGraph,
       undoGraph,
       redoGraph,
@@ -1014,6 +1104,12 @@ export function CommandPalette({
         return <ZoomIn className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
       case "reader":
         return <PanelLeft className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "reader-search":
+        return <Search className="h-3.5 w-3.5 shrink-0 text-status-streaming" strokeWidth={1.6} aria-hidden="true" />;
+      case "reader-rotate":
+        return <RotateCw className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "reader-fit-width":
+        return <MoveHorizontal className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
       case "theme":
         return theme === "dark" ? (
           <Sun className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />

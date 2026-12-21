@@ -59,10 +59,27 @@ export default function MindAtlasStudio() {
   const importWorkspaceJson = useAtlasStore((s) => s.importWorkspaceJson);
   const notice = useAtlasStore((s) => s.notice);
   const clearNotice = useAtlasStore((s) => s.clearNotice);
+  const readerCommand = useAtlasStore((s) => s.readerCommand);
 
   const readerPanelRef = usePanelRef();
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const lastExpandedCommandNonceRef = useRef<number>(0);
   const [isReaderCollapsed, setIsReaderCollapsed] = useState(false);
+
+  // Auto-expand collapsed desktop reader panel when a reader command is triggered (e.g. from Ctrl+K)
+  useEffect(() => {
+    if (!readerCommand) return;
+    if (readerCommand.nonce === lastExpandedCommandNonceRef.current) return;
+    lastExpandedCommandNonceRef.current = readerCommand.nonce;
+
+    const panel = readerPanelRef.current;
+    if (panel && panel.isCollapsed()) {
+      panel.expand();
+      window.requestAnimationFrame(() => {
+        setIsReaderCollapsed(false);
+      });
+    }
+  }, [readerCommand, readerPanelRef]);
 
   // Restore last active document & units from IndexedDB on initial mount / F5
   useEffect(() => {

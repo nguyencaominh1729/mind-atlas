@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  normalizeRotation,
+  type ReaderRotation,
+} from "@/lib/reader/reader-controls";
 import { create } from "zustand";
 import {
   clearStoredGeminiApiKey,
@@ -261,6 +265,11 @@ export interface CanvasCommand {
   nonce: number;
 }
 
+export interface ReaderCommand {
+  type: "open-search" | "toggle-drawer" | "rotate-cw" | "fit-width";
+  nonce: number;
+}
+
 export interface RelayoutOptions {
   resetPinned?: boolean;
   direction?: "RIGHT" | "DOWN";
@@ -292,6 +301,8 @@ interface AtlasStoreState {
   onboardingBannerVisible: boolean;
   canvasFocusTarget: CanvasFocusTarget | null;
   canvasCommand: CanvasCommand | null;
+  readerCommand: ReaderCommand | null;
+  readerRotationByDoc: Record<string, ReaderRotation>;
   parseState: ParseState;
   ocrState: OcrState;
   synthesisState: SynthesisState;
@@ -346,6 +357,8 @@ interface AtlasStoreState {
   dismissOnboardingBanner: () => void;
   requestCanvasFit: () => void;
   requestCanvasZoomTier: (tier: ZoomTier) => void;
+  requestReaderCommand: (type: ReaderCommand["type"]) => void;
+  rotateReaderDocumentCw: (documentId: string) => ReaderRotation;
   setActiveUnitIndex: (unitIndex: number) => void;
   jumpToUnit: (unitIndex: number) => void;
   focusAnchorInReader: (anchor: SourceAnchor) => Promise<void>;
@@ -691,6 +704,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   onboardingBannerVisible: false,
   canvasFocusTarget: null,
   canvasCommand: null,
+  readerCommand: null,
+  readerRotationByDoc: {},
   parseState: { status: "idle", abortController: null },
   ocrState: buildIdleOcrState(null),
   synthesisState: buildIdleSynthesisState(null),
@@ -1714,6 +1729,28 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         nonce: (state.canvasCommand?.nonce ?? 0) + 1,
       },
     }));
+  },
+
+  requestReaderCommand: (type: ReaderCommand["type"]) => {
+    set((state) => ({
+      compactActivePane: "reader",
+      readerCommand: {
+        type,
+        nonce: (state.readerCommand?.nonce ?? 0) + 1,
+      },
+    }));
+  },
+
+  rotateReaderDocumentCw: (documentId: string) => {
+    const current = get().readerRotationByDoc[documentId] ?? 0;
+    const next = normalizeRotation(current + 90);
+    set((state) => ({
+      readerRotationByDoc: {
+        ...state.readerRotationByDoc,
+        [documentId]: next,
+      },
+    }));
+    return next;
   },
 
   setActiveUnitIndex: (unitIndex: number) => {

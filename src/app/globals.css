@@ -36,6 +36,10 @@
   --accent-amber-soft: #fdf3e3;
   --accent-amber-text: #94550c;
   --anchor-highlight-bg: rgba(184, 110, 20, 0.16);
+  --reader-search-bg: rgba(53, 99, 137, 0.18);
+  --reader-search-border: rgba(53, 99, 137, 0.48);
+  --reader-search-active-bg: rgba(53, 99, 137, 0.34);
+  --reader-search-active-border: #356389;
   --accent-stone: #5f584d;
   --accent-sand: #8f6626;
   --accent-sage: #2e6e56;
@@ -103,6 +107,10 @@
   --accent-amber-soft: rgba(229, 154, 60, 0.14);
   --accent-amber-text: #e59a3c;
   --anchor-highlight-bg: rgba(229, 154, 60, 0.18);
+  --reader-search-bg: rgba(124, 155, 184, 0.22);
+  --reader-search-border: rgba(124, 155, 184, 0.5);
+  --reader-search-active-bg: rgba(124, 155, 184, 0.42);
+  --reader-search-active-border: #7c9bb8;
   --accent-stone: #c8c4ba;
   --accent-sand: #d4b483;
   --accent-sage: #7fa896;
