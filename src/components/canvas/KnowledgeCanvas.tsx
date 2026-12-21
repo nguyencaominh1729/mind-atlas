@@ -754,7 +754,7 @@ function KnowledgeCanvasInner() {
       </div>
 
       {/* Bottom-left Floating Semantic Zoom & Layout HUD */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-20">
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20">
         <ZoomHud
           showMiniMap={showMiniMap}
           onToggleMiniMap={() => setShowMiniMap((prev) => !prev)}

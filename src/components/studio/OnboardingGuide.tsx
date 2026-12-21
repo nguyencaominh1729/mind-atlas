@@ -78,7 +78,7 @@ export function OnboardingBanner() {
         </p>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <button
           type="button"
           data-testid="onboarding-open-btn"
@@ -187,34 +187,35 @@ export function OnboardingGuide() {
       ref={dialogRef}
       data-testid="onboarding-dialog"
       aria-labelledby={titleId}
-      className="studio-dialog !max-w-[min(640px,calc(100vw-32px))] overflow-hidden"
+      className="studio-dialog !max-w-[min(640px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-hidden"
       {...closedByProp}
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-border-hairline bg-surface-base px-5 py-4">
-        <div>
-          <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-accent-amber-text">
-            HƯỚNG DẪN NHANH · 30 GIÂY
-          </span>
-          <h1
-            id={titleId}
-            className="mt-1 font-editorial text-[22px] font-medium leading-[1.28] tracking-[-0.02em] text-text-primary"
+      <div className="flex max-h-[calc(100dvh-34px)] flex-col">
+        {/* Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border-hairline bg-surface-base px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-accent-amber-text">
+              HƯỚNG DẪN NHANH · 30 GIÂY
+            </span>
+            <h1
+              id={titleId}
+              className="mt-1 font-editorial text-[20px] font-medium leading-[1.28] tracking-[-0.02em] text-text-primary sm:text-[22px]"
+            >
+              Làm quen với MindAtlas trong 4 bước
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => dialogRef.current?.close()}
+            aria-label="Đóng hướng dẫn nhanh"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
           >
-            Làm quen với MindAtlas trong 4 bước
-          </h1>
+            <X className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => dialogRef.current?.close()}
-          aria-label="Đóng hướng dẫn nhanh"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
-        >
-          <X className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-        </button>
-      </div>
 
-      {/* 4-Step Editorial Cards */}
-      <div className="grid grid-cols-1 gap-3 bg-surface-overlay p-5 sm:grid-cols-2">
+        {/* 4-Step Editorial Cards */}
+        <div className="studio-scroll grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto bg-surface-overlay p-4 sm:grid-cols-2 sm:p-5">
         {ONBOARDING_STEPS.map((item) => {
           const Icon = item.icon;
           return (
@@ -241,8 +242,8 @@ export function OnboardingGuide() {
         })}
       </div>
 
-      {/* Footer Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline bg-surface-base px-5 py-3.5">
+        {/* Footer Actions */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border-hairline bg-surface-base px-4 py-3 sm:px-5 sm:py-3.5">
         <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-text-tertiary">
           <span>
             <kbd className="rounded-[4px] border border-border-default bg-surface-elevated px-1.5 py-0.5 text-[10px] text-text-secondary">
@@ -272,32 +273,33 @@ export function OnboardingGuide() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              dialogRef.current?.close();
-              void loadInstantDemo();
-            }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-3.5 text-[13px] font-medium text-text-primary transition-colors hover:border-border-accent hover:bg-surface-subtle"
-          >
-            <BookMarked
-              className="h-3.5 w-3.5 text-accent-amber"
-              strokeWidth={1.6}
-              aria-hidden="true"
-            />
-            Xem tài liệu mẫu
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                dialogRef.current?.close();
+                void loadInstantDemo();
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-3.5 text-[13px] font-medium text-text-primary transition-colors hover:border-border-accent hover:bg-surface-subtle"
+            >
+              <BookMarked
+                className="h-3.5 w-3.5 text-accent-amber"
+                strokeWidth={1.6}
+                aria-hidden="true"
+              />
+              Xem tài liệu mẫu
+            </button>
 
-          <button
-            ref={primaryBtnRef}
-            type="button"
-            data-testid="onboarding-start-btn"
-            onClick={() => dialogRef.current?.close()}
-            className="inline-flex h-9 items-center rounded-[6px] bg-accent-amber px-4 text-[13px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
-          >
-            Bắt đầu ngay
-          </button>
+            <button
+              ref={primaryBtnRef}
+              type="button"
+              data-testid="onboarding-start-btn"
+              onClick={() => dialogRef.current?.close()}
+              className="inline-flex h-9 items-center rounded-[6px] bg-accent-amber px-4 text-[13px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
+            >
+              Bắt đầu ngay
+            </button>
+          </div>
         </div>
       </div>
     </dialog>

@@ -178,9 +178,9 @@ export function TopBar({
   const isDark = theme === "dark";
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
+    <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border-hairline bg-surface-base px-2.5 py-1.5 sm:h-12 sm:flex-nowrap sm:px-3 sm:py-0">
       {/* (1) Left: Logo MindAtlas + Compact Document Switcher */}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:flex-1 sm:justify-start">
         <div className="flex shrink-0 items-center gap-2 pr-0.5">
           <span className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-accent bg-accent-amber-soft text-accent-amber-text">
             <Compass className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
@@ -228,7 +228,7 @@ export function TopBar({
         {/* Compact Document Switcher */}
         <div
           ref={menuContainerRef}
-          className="relative min-w-0 max-w-[175px] flex-1 sm:max-w-[230px] xl:max-w-[280px]"
+          className="relative flex min-w-0 flex-1 justify-end sm:block sm:max-w-[230px] xl:max-w-[280px]"
         >
           <button
             type="button"
@@ -287,7 +287,7 @@ export function TopBar({
             <div
               role="menu"
               aria-label="Danh sách tài liệu đã lưu"
-              className="studio-scroll absolute left-0 top-10 z-40 max-h-96 w-80 overflow-auto rounded-[8px] border border-border-default bg-surface-overlay p-1.5 shadow-[var(--shadow-overlay)]"
+              className="studio-scroll absolute right-0 top-10 z-40 max-h-96 w-[min(20rem,calc(100vw-20px))] overflow-auto rounded-[8px] border border-border-default bg-surface-overlay p-1.5 shadow-[var(--shadow-overlay)] sm:left-0 sm:right-auto sm:w-80"
             >
               <div className="flex items-center justify-between border-b border-border-hairline px-2.5 py-1.5">
                 <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.06em] text-text-tertiary">
@@ -460,7 +460,7 @@ export function TopBar({
       </div>
 
       {/* (2) Primary CTA + (3) Compact Studio Action Group */}
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-1 sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-1.5">
         {isParsing ? (
           <div className="flex items-center gap-2 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 py-1">
             <progress
@@ -506,14 +506,14 @@ export function TopBar({
           disabled={isParsing}
           onClick={() => fileInputRef.current?.click()}
           title="Tải tài liệu PDF hoặc PowerPoint từ máy"
-          className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-accent-amber px-3 text-[13px] font-medium text-text-on-accent transition-colors duration-100 hover:bg-accent-amber-hover disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] bg-accent-amber px-2 text-[12.5px] font-medium text-text-on-accent transition-colors duration-100 hover:bg-accent-amber-hover disabled:cursor-not-allowed disabled:opacity-50 sm:gap-1.5 sm:px-3 sm:text-[13px]"
         >
           <Upload className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
           <span className="hidden sm:inline">Tải tài liệu</span>
           <span className="sm:hidden">Tải tệp</span>
         </button>
 
-        <div className="mx-0.5 h-4 w-px shrink-0 bg-border-hairline" aria-hidden="true" />
+        <div className="mx-0.5 hidden h-4 w-px shrink-0 bg-border-hairline sm:block" aria-hidden="true" />
 
         {/* (3a) Đối chiếu (Cross-Atlas) */}
         <button
@@ -522,7 +522,7 @@ export function TopBar({
           onClick={() => setCrossAtlasModalOpen(true)}
           aria-label="Đối chiếu nhiều file (2–4 tài liệu)"
           title="Đối chiếu nhiều file — So sánh 2–4 tài liệu cùng lúc"
-          className={`inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium transition-colors duration-100 ${
+          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-[6px] border text-[13px] font-medium transition-colors duration-100 sm:w-auto sm:px-2.5 ${
             activeDocument?.workspaceKind === "cross"
               ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
               : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
@@ -559,7 +559,7 @@ export function TopBar({
                 });
               }
             }}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium transition-colors duration-100 ${
+            className={`inline-flex h-8 shrink-0 items-center gap-0.5 rounded-[6px] border px-1.5 text-[13px] font-medium transition-colors duration-100 sm:gap-1.5 sm:px-2.5 ${
               ioMenuOpen
                 ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
                 : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
@@ -575,7 +575,7 @@ export function TopBar({
               ref={ioMenuListRef}
               role="menu"
               aria-label="Tùy chọn xuất và lưu bản đồ tri thức"
-              className="absolute right-0 top-10 z-40 w-72 rounded-[8px] border border-border-default bg-surface-overlay p-1.5 shadow-[var(--shadow-overlay)]"
+              className="fixed inset-x-3 top-[86px] z-40 rounded-[8px] border border-border-default bg-surface-overlay p-1.5 shadow-[var(--shadow-overlay)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-72"
             >
               <div
                 role="presentation"
@@ -752,7 +752,7 @@ export function TopBar({
               ? `Hạn mức miễn phí: còn ${freeTrialQuota.remainingGenerate} trên ${freeTrialQuota.limitGenerate} lượt. Bấm để mở cài đặt API Key.`
               : "Cài đặt hạn mức và Gemini API Key"
           }
-          className={`inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12.5px] font-medium transition-colors duration-100 ${
+          className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] border px-1.5 text-[12.5px] font-medium transition-colors duration-100 sm:gap-1.5 sm:px-2.5 ${
             showFreeQuota && freeTrialQuota
               ? freeTrialQuota.remainingGenerate > 0
                 ? "border-border-accent bg-accent-amber-soft text-accent-amber-text hover:border-accent-amber"
@@ -761,7 +761,7 @@ export function TopBar({
           }`}
         >
           <span
-            className={`h-2 w-2 shrink-0 rounded-full ${
+            className={`${showFreeQuota ? "hidden sm:inline-block" : "inline-block"} h-2 w-2 shrink-0 rounded-full ${
               hasByokKey
                 ? "bg-status-success"
                 : showFreeQuota && freeTrialQuota?.remainingGenerate === 0
@@ -788,7 +788,7 @@ export function TopBar({
           onClick={() => setByokModalOpen(true, "privacy")}
           aria-label="Mở bảng minh bạch Dữ liệu & Quyền riêng tư"
           title="Dữ liệu & Bảo mật · Xem nơi lưu tệp gốc, bản đồ và API Key"
-          className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-border-default bg-surface-elevated px-2 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-[6px] border border-border-default bg-surface-elevated text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary sm:w-auto sm:px-2"
         >
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-status-success" strokeWidth={1.6} aria-hidden="true" />
           <span className="hidden xl:inline">Quyền riêng tư</span>
@@ -801,7 +801,7 @@ export function TopBar({
           onClick={() => setCommandPaletteOpen(true)}
           aria-label="Tìm nhanh thẻ tri thức và lệnh (Ctrl+K)"
           title="Tìm nhanh & Lệnh (Ctrl+K)"
-          className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-border-default bg-surface-elevated px-2 text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-[6px] border border-border-default bg-surface-elevated text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary sm:w-auto sm:px-2"
         >
           <Search className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
           <kbd className="hidden rounded-[4px] border border-border-hairline bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-text-tertiary xl:inline">

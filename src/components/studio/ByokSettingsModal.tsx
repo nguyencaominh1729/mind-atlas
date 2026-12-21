@@ -232,99 +232,100 @@ export function ByokSettingsModal() {
       ref={dialogRef}
       data-testid="byok-settings-dialog"
       aria-labelledby={titleId}
-      className="studio-dialog !max-w-[min(620px,calc(100vw-32px))]"
+      className="studio-dialog !max-w-[min(620px,calc(100vw-32px))] max-h-[calc(100dvh-32px)] overflow-hidden"
       {...closedByProp}
     >
-      {/* Modal Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-accent bg-accent-amber-soft text-accent-amber-text">
-            {byokModalTab === "privacy" ? (
-              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-            ) : (
-              <KeyRound className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-            )}
-          </span>
-          <div>
-            <h1
-              id={titleId}
-              className="text-[15.5px] font-semibold leading-[1.3] tracking-[-0.015em] text-text-primary"
-            >
-              {byokModalTab === "privacy"
-                ? "Dữ liệu & Bảo mật · Minh bạch xử lý"
-                : "Hạn mức & Gemini API Key cá nhân"}
-            </h1>
-            <p className="text-[12px] text-text-tertiary">
-              {byokModalTab === "privacy"
-                ? "Kiến trúc Local-First · Bạn toàn quyền kiểm soát tệp gốc và khóa API"
-                : "Dùng miễn phí hằng ngày hoặc nhập khóa cá nhân lưu tại trình duyệt"}
-            </p>
+      <div className="flex max-h-[calc(100dvh-34px)] flex-col">
+        {/* Modal Header */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-border-accent bg-accent-amber-soft text-accent-amber-text">
+              {byokModalTab === "privacy" ? (
+                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+              ) : (
+                <KeyRound className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <h1
+                id={titleId}
+                className="text-[15px] font-semibold leading-[1.3] tracking-[-0.015em] text-text-primary sm:text-[15.5px]"
+              >
+                {byokModalTab === "privacy"
+                  ? "Dữ liệu & Bảo mật · Minh bạch xử lý"
+                  : "Hạn mức & Gemini API Key cá nhân"}
+              </h1>
+              <p className="text-[12px] text-text-tertiary">
+                {byokModalTab === "privacy"
+                  ? "Kiến trúc Local-First · Bạn toàn quyền kiểm soát tệp gốc và khóa API"
+                  : "Dùng miễn phí hằng ngày hoặc nhập khóa cá nhân lưu tại trình duyệt"}
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => dialogRef.current?.close()}
+            aria-label="Đóng hộp thoại cài đặt"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
+          >
+            <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => dialogRef.current?.close()}
-          aria-label="Đóng hộp thoại cài đặt"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
+        {/* Modal Tabs: API Key & Hạn mức | Dữ liệu & Bảo mật */}
+        <div
+          role="tablist"
+          aria-label="Mục cài đặt API Key và Bảo mật"
+          onKeyDown={handleTabKeyDown}
+          className="flex shrink-0 items-stretch gap-1 border-b border-border-hairline bg-surface-base px-3 sm:px-4"
         >
-          <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        </button>
-      </div>
+          <button
+            ref={apiKeyTabRef}
+            id={apiKeyTabId}
+            data-testid="byok-tab-api-key"
+            type="button"
+            role="tab"
+            aria-selected={byokModalTab === "api-key"}
+            tabIndex={byokModalTab === "api-key" ? 0 : -1}
+            onClick={() => setByokModalTab("api-key")}
+            className={`studio-tab inline-flex h-10 items-center gap-1.5 whitespace-nowrap px-2.5 text-[12.5px] font-medium transition-colors sm:px-3 sm:text-[13px] ${
+              byokModalTab === "api-key"
+                ? "text-text-primary"
+                : "text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            <span>API Key &amp; Hạn mức</span>
+          </button>
 
-      {/* Modal Tabs: API Key & Hạn mức | Dữ liệu & Bảo mật */}
-      <div
-        role="tablist"
-        aria-label="Mục cài đặt API Key và Bảo mật"
-        onKeyDown={handleTabKeyDown}
-        className="flex items-stretch gap-1 border-b border-border-hairline bg-surface-base px-4"
-      >
-        <button
-          ref={apiKeyTabRef}
-          id={apiKeyTabId}
-          data-testid="byok-tab-api-key"
-          type="button"
-          role="tab"
-          aria-selected={byokModalTab === "api-key"}
-          tabIndex={byokModalTab === "api-key" ? 0 : -1}
-          onClick={() => setByokModalTab("api-key")}
-          className={`studio-tab inline-flex h-10 items-center gap-1.5 px-3 text-[13px] font-medium transition-colors ${
-            byokModalTab === "api-key"
-              ? "text-text-primary"
-              : "text-text-secondary hover:text-text-primary"
-          }`}
+          <button
+            ref={privacyTabRef}
+            id={privacyTabId}
+            data-testid="byok-tab-privacy"
+            type="button"
+            role="tab"
+            aria-selected={byokModalTab === "privacy"}
+            tabIndex={byokModalTab === "privacy" ? 0 : -1}
+            onClick={() => setByokModalTab("privacy")}
+            className={`studio-tab inline-flex h-10 items-center gap-1.5 whitespace-nowrap px-2.5 text-[12.5px] font-medium transition-colors sm:px-3 sm:text-[13px] ${
+              byokModalTab === "privacy"
+                ? "text-text-primary"
+                : "text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-status-success" strokeWidth={1.6} aria-hidden="true" />
+            <span>Dữ liệu &amp; Bảo mật</span>
+          </button>
+        </div>
+
+        {/* Tab 1: API Key & Hạn mức */}
+        <div
+          role="tabpanel"
+          aria-labelledby={apiKeyTabId}
+          hidden={byokModalTab !== "api-key"}
+          className="studio-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
         >
-          <KeyRound className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-          <span>API Key &amp; Hạn mức</span>
-        </button>
-
-        <button
-          ref={privacyTabRef}
-          id={privacyTabId}
-          data-testid="byok-tab-privacy"
-          type="button"
-          role="tab"
-          aria-selected={byokModalTab === "privacy"}
-          tabIndex={byokModalTab === "privacy" ? 0 : -1}
-          onClick={() => setByokModalTab("privacy")}
-          className={`studio-tab inline-flex h-10 items-center gap-1.5 px-3 text-[13px] font-medium transition-colors ${
-            byokModalTab === "privacy"
-              ? "text-text-primary"
-              : "text-text-secondary hover:text-text-primary"
-          }`}
-        >
-          <ShieldCheck className="h-3.5 w-3.5 text-status-success" strokeWidth={1.6} aria-hidden="true" />
-          <span>Dữ liệu &amp; Bảo mật</span>
-        </button>
-      </div>
-
-      {/* Tab 1: API Key & Hạn mức */}
-      <div
-        role="tabpanel"
-        aria-labelledby={apiKeyTabId}
-        hidden={byokModalTab !== "api-key"}
-        className="space-y-4 p-4"
-      >
         {/* Current Status Strip */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-border-hairline bg-surface-elevated px-3 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
@@ -578,15 +579,15 @@ export function ByokSettingsModal() {
         aria-labelledby={privacyTabId}
         hidden={byokModalTab !== "privacy"}
         data-testid="privacy-transparency-panel"
-        className="space-y-4 p-4"
+        className="studio-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
       >
         <div className="overflow-hidden rounded-[8px] border border-border-hairline bg-surface-elevated">
-          <div className="flex items-center justify-between border-b border-border-hairline bg-surface-base px-3.5 py-2">
+          <div className="flex items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3.5 py-2">
             <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-tertiary">
               LUỒNG DỮ LIỆU THỰC TẾ TRONG MINDATLAS
             </span>
-            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-status-success">
-              <ShieldCheck className="h-3 w-3" strokeWidth={1.7} aria-hidden="true" />
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[10.5px] text-status-success">
+              <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={1.7} aria-hidden="true" />
               Local-First
             </span>
           </div>
@@ -661,6 +662,7 @@ export function ByokSettingsModal() {
             </button>
           </div>
         </div>
+      </div>
       </div>
     </dialog>
   );

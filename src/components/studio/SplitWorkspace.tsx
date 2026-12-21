@@ -537,16 +537,16 @@ export function SplitWorkspace({
             role="tab"
             aria-selected={compactActivePane === "reader"}
             onClick={() => setCompactActivePane("reader")}
-            className={`inline-flex h-9 items-center justify-center gap-2 rounded-[7px] border px-3 text-[13px] font-medium transition-colors duration-100 ${
+            className={`inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-[7px] border px-2 text-[12.5px] font-medium transition-colors duration-100 sm:gap-2 sm:px-3 sm:text-[13px] ${
               compactActivePane === "reader"
                 ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
                 : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
             }`}
           >
             <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-            <span>Tài liệu gốc</span>
+            <span className="truncate">Tài liệu gốc</span>
             {unitBadge ? (
-              <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-text-secondary">
+              <span className="shrink-0 rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-text-secondary sm:text-[10.5px]">
                 {unitBadge}
               </span>
             ) : null}
@@ -559,16 +559,16 @@ export function SplitWorkspace({
             role="tab"
             aria-selected={compactActivePane === "atlas"}
             onClick={() => setCompactActivePane("atlas")}
-            className={`inline-flex h-9 items-center justify-center gap-2 rounded-[7px] border px-3 text-[13px] font-medium transition-colors duration-100 ${
+            className={`inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-[7px] border px-2 text-[12.5px] font-medium transition-colors duration-100 sm:gap-2 sm:px-3 sm:text-[13px] ${
               compactActivePane === "atlas"
                 ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
                 : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
             }`}
           >
             <Network className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-            <span>Bản đồ tri thức</span>
+            <span className="truncate">Bản đồ tri thức</span>
             {nodeCount > 0 ? (
-              <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-text-secondary">
+              <span className="shrink-0 rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-text-secondary sm:text-[10.5px]">
                 {nodeCount}
               </span>
             ) : null}

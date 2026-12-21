@@ -215,14 +215,14 @@ export function ZoomHud({
   const isLocked = zoomTierMode !== "auto";
 
   return (
-    <div className="flex flex-col items-start gap-1.5">
+    <div className="flex max-w-full flex-col items-start gap-1.5">
       {/* Compact 1-line explanation popover when user clicks `?` */}
       {showTierHelp ? (
         <div
           id={helpRegionId}
           role="note"
           data-testid="zoom-tier-help-popover"
-          className="pointer-events-auto flex max-w-[540px] items-center gap-2 rounded-[8px] border border-border-accent bg-surface-overlay px-3 py-1.5 text-[12.5px] leading-[1.45] text-text-secondary shadow-[var(--shadow-elevated)]"
+          className="pointer-events-auto flex w-full max-w-[540px] items-center gap-2 rounded-[8px] border border-border-accent bg-surface-overlay px-3 py-1.5 text-[12.5px] leading-[1.45] text-text-secondary shadow-[var(--shadow-elevated)]"
         >
           <span>
             <strong className="font-medium text-text-primary">Chế độ hiển thị:</strong>{" "}
@@ -244,7 +244,7 @@ export function ZoomHud({
         role="toolbar"
         aria-label="Điều khiển hiển thị, thu phóng và bố cục bản đồ tri thức"
         {...({ focusgroup: "toolbar wrap" } as Record<string, string>)}
-        className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-[8px] border border-border-default bg-surface-elevated px-1.5 py-1 shadow-[var(--shadow-elevated)]"
+        className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-1 rounded-[8px] border border-border-default bg-surface-elevated px-1.5 py-1 shadow-[var(--shadow-elevated)]"
       >
         {/* Display Detail Mode: Auto + Explicit Lock Tiers */}
         <div
@@ -316,7 +316,7 @@ export function ZoomHud({
         <span
           role="separator"
           aria-orientation="vertical"
-          className="mx-0.5 h-4 border-l border-border-hairline"
+          className="mx-0.5 hidden h-4 border-l border-border-hairline sm:block"
         />
 
         {/* Zoom Step Controls + Live Percentage */}
@@ -338,7 +338,7 @@ export function ZoomHud({
           <span
             data-testid="canvas-zoom-readout"
             title={`${currentMeta.label} (${currentMeta.rangeLabel})${isLocked ? " · Đang khóa cố định" : " · Tự động"}`}
-            className="inline-flex min-w-[82px] items-center justify-center gap-1 whitespace-nowrap px-1 font-mono text-[11px] font-medium tabular-nums text-text-primary select-none"
+            className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1 font-mono text-[11px] font-medium tabular-nums text-text-primary select-none sm:min-w-[82px]"
           >
             <span>{zoomPercent}%</span>
             <span className="text-text-tertiary" aria-hidden="true">
@@ -372,7 +372,7 @@ export function ZoomHud({
         <span
           role="separator"
           aria-orientation="vertical"
-          className="mx-0.5 h-4 border-l border-border-hairline"
+          className="mx-0.5 hidden h-4 border-l border-border-hairline sm:block"
         />
 
         {/* Direct Graph Editing: Undo / Redo / + Thêm thẻ */}
@@ -412,7 +412,7 @@ export function ZoomHud({
             onClick={handleAddNode}
             aria-label="Thêm thẻ tri thức mới vào bản đồ"
             title="Thêm thẻ tri thức mới (nối từ thẻ đang chọn hoặc giữa khung nhìn)"
-            className="inline-flex min-h-[26px] items-center gap-1 whitespace-nowrap rounded-[5px] border border-border-accent bg-accent-amber-soft px-2 text-[11.5px] font-medium text-accent-amber-text transition-colors duration-100 hover:bg-accent-amber hover:text-text-on-accent aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+            className="inline-flex min-h-[26px] items-center gap-1 whitespace-nowrap rounded-[5px] border border-border-accent bg-accent-amber-soft px-1.5 text-[11.5px] font-medium text-accent-amber-text transition-colors duration-100 hover:bg-accent-amber hover:text-text-on-accent aria-disabled:cursor-not-allowed aria-disabled:opacity-40 sm:px-2"
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>Thêm thẻ</span>
@@ -422,7 +422,7 @@ export function ZoomHud({
         <span
           role="separator"
           aria-orientation="vertical"
-          className="mx-0.5 h-4 border-l border-border-hairline"
+          className="mx-0.5 hidden h-4 border-l border-border-hairline sm:block"
         />
 
         {/* Auto-layout & MiniMap Toggle */}
