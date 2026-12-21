@@ -7,12 +7,16 @@ import {
   ChevronDown,
   Compass,
   FileCode2,
+  FileImage,
   FileJson,
   FileText,
   Globe,
+  GraduationCap,
   KeyRound,
+  LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
+  PenTool,
   Presentation,
   Search,
   Trash2,
@@ -54,6 +58,12 @@ export function TopBar({
   const setCommandPaletteOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
   const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
   const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
+  const exportWorkspaceSvg = useAtlasStore((s) => s.exportWorkspaceSvg);
+  const exportWorkspacePng = useAtlasStore((s) => s.exportWorkspacePng);
+  const exportWorkspaceObsidianCanvas = useAtlasStore(
+    (s) => s.exportWorkspaceObsidianCanvas,
+  );
+  const exportWorkspaceAnkiCsv = useAtlasStore((s) => s.exportWorkspaceAnkiCsv);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -170,7 +180,7 @@ export function TopBar({
             data-testid="topbar-version-badge"
             className="hidden rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber sm:inline-block"
           >
-            V1.1
+            V1.3
           </span>
         </div>
 
@@ -463,8 +473,16 @@ export function TopBar({
               ref={ioMenuListRef}
               role="menu"
               aria-label="Tùy chọn xuất và nhập bản đồ tri thức"
-              className="absolute right-0 top-9 z-40 w-64 rounded-[8px] border border-border-default bg-surface-overlay p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.5)]"
+              className="absolute right-0 top-9 z-40 w-72 rounded-[8px] border border-border-default bg-surface-overlay p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.5)]"
             >
+              {/* Group 1: Sao lưu & Dữ liệu */}
+              <div
+                role="presentation"
+                className="px-2.5 pb-1 pt-1 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary"
+              >
+                Sao lưu &amp; Dữ liệu
+              </div>
+
               <button
                 type="button"
                 role="menuitem"
@@ -474,7 +492,7 @@ export function TopBar({
                   setIoMenuOpen(false);
                   exportWorkspaceJson();
                 }}
-                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <FileJson className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />
                 <div className="min-w-0 flex-1">
@@ -488,40 +506,128 @@ export function TopBar({
               <button
                 type="button"
                 role="menuitem"
-                data-testid="menu-export-md"
-                disabled={!hasExportableGraph}
-                onClick={() => {
-                  setIoMenuOpen(false);
-                  exportWorkspaceMarkdown();
-                }}
-                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium">Export Markdown (.md)</div>
-                  <div className="font-mono text-[10px] text-text-tertiary">
-                    Dàn ý phân cấp + trích dẫn [p./sl.]
-                  </div>
-                </div>
-              </button>
-
-              <hr aria-hidden="true" className="my-1 border-border-hairline" />
-
-              <button
-                type="button"
-                role="menuitem"
                 data-testid="menu-import-json"
                 onClick={() => {
                   setIoMenuOpen(false);
                   onTriggerImport();
                 }}
-                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle"
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle"
               >
                 <Upload className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">Import .mindatlas.json</div>
                   <div className="font-mono text-[10px] text-text-tertiary">
                     Khôi phục bản đồ từ tệp sao lưu
+                  </div>
+                </div>
+              </button>
+
+              <hr aria-hidden="true" className="my-1.5 border-border-hairline" />
+
+              {/* Group 2: Chia sẻ & Học tập */}
+              <div
+                role="presentation"
+                className="px-2.5 pb-1 pt-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary"
+              >
+                Chia sẻ &amp; Học tập
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-export-png"
+                disabled={!hasExportableGraph}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  void exportWorkspacePng();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <FileImage className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Ảnh Retina 2x (.png)</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Ảnh sắc nét chèn vào slide &amp; báo cáo
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-export-svg"
+                disabled={!hasExportableGraph}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  exportWorkspaceSvg();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <PenTool className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Đồ thị Vector (.svg)</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Vector phóng to không vỡ (Figma / Web)
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-export-md"
+                disabled={!hasExportableGraph}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  exportWorkspaceMarkdown();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Dàn ý Markdown (.md)</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Dàn ý phân cấp + trích dẫn [p./sl.]
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-export-canvas"
+                disabled={!hasExportableGraph}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  exportWorkspaceObsidianCanvas();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-[#C8C4BA]" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Obsidian Canvas (.canvas)</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Chuẩn JSON Canvas 1.0 giữ nguyên tọa độ
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-export-anki"
+                disabled={!hasExportableGraph}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  exportWorkspaceAnkiCsv();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-primary transition-colors hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <GraduationCap className="h-3.5 w-3.5 shrink-0 text-accent-terracotta" strokeWidth={1.5} aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Thẻ ôn Anki (.csv)</div>
+                  <div className="font-mono text-[10px] text-text-tertiary">
+                    Flashcard Front/Back/Tags (UTF-8 BOM)
                   </div>
                 </div>
               </button>

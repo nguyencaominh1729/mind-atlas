@@ -432,12 +432,20 @@ export function exportAtlasToMarkdown(
   return `${sections.join("\n\n")}\n`;
 }
 
+export type ExportFileExtension =
+  | ".mindatlas.json"
+  | ".md"
+  | ".svg"
+  | ".png"
+  | ".canvas"
+  | ".csv";
+
 /**
  * Generates a clean ASCII-safe export filename preserving readability.
  */
 export function buildExportFileName(
   title: string,
-  extension: ".mindatlas.json" | ".md",
+  extension: ExportFileExtension,
 ): string {
   const slug = title
     .normalize("NFD")

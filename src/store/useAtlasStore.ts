@@ -69,12 +69,21 @@ import {
   type CreateAtlasNodeInput,
 } from "@/lib/graph/mutations";
 import {
+  buildAnkiFlashcards,
+  exportAtlasToAnkiCsv,
+} from "@/lib/io/export-anki";
+import { exportAtlasToObsidianCanvas } from "@/lib/io/export-canvas";
+import {
   buildExportFileName,
   exportAtlasToMarkdown,
   MAX_IMPORT_JSON_BYTES,
   parseAtlasBackupJson,
   serializeAtlasBackup,
 } from "@/lib/io/export-import";
+import {
+  renderAtlasToSvg,
+  renderSvgToPngBlob,
+} from "@/lib/io/export-svg";
 import {
   computeAtlasLayout,
   createDebouncedLayoutScheduler,
@@ -288,6 +297,10 @@ interface AtlasStoreState {
   expandNode: (focusNodeId: string) => Promise<void>;
   exportWorkspaceJson: () => boolean;
   exportWorkspaceMarkdown: () => boolean;
+  exportWorkspaceSvg: () => boolean;
+  exportWorkspacePng: () => Promise<boolean>;
+  exportWorkspaceObsidianCanvas: () => boolean;
+  exportWorkspaceAnkiCsv: () => boolean;
   importWorkspaceJson: (file: File) => Promise<boolean>;
   stopSynthesis: () => void;
   clearSynthesisError: () => void;
@@ -340,13 +353,8 @@ function deriveSubtreeMeta(graph: AtlasGraphRecord | null): {
   return { collapsibleNodeIds, hiddenCountByParent };
 }
 
-function triggerBrowserDownload(
-  content: string,
-  fileName: string,
-  mimeType: string,
-): void {
+function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
   if (typeof window === "undefined" || typeof document === "undefined") return;
-  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -358,6 +366,15 @@ function triggerBrowserDownload(
   window.setTimeout(() => {
     URL.revokeObjectURL(url);
   }, 1500);
+}
+
+function triggerBrowserDownload(
+  content: string,
+  fileName: string,
+  mimeType: string,
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  triggerBrowserBlobDownload(blob, fileName);
 }
 
 function sanitizeGraphForStorage(graph: AtlasGraphRecord): AtlasGraphRecord {
@@ -2903,6 +2920,190 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         error instanceof Error
           ? error.message
           : "Không thể xuất dàn ý Markdown.";
+      set({ notice: nextNotice("error", msg) });
+      return false;
+    }
+  },
+
+  exportWorkspaceSvg: () => {
+    const { activeDocument, graph } = get();
+    if (!activeDocument || !graph || graph.nodes.length === 0) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Chưa có bản đồ tri thức để xuất đồ thị vector SVG.",
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const visible = computeVisibleGraph(
+        graph.nodes,
+        graph.edges,
+        extractCollapsedNodeIds(graph),
+      );
+      const svgContent = renderAtlasToSvg(graph, {
+        title: activeDocument.title,
+        format: activeDocument.format,
+        fileName: activeDocument.fileName,
+      });
+      const fileName = buildExportFileName(activeDocument.title, ".svg");
+      triggerBrowserDownload(
+        svgContent,
+        fileName,
+        "image/svg+xml;charset=utf-8",
+      );
+      set({
+        notice: nextNotice(
+          "success",
+          `Đã xuất đồ thị vector "${fileName}" (${visible.nodes.length} nút hiển thị).`,
+        ),
+      });
+      return true;
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Không thể xuất đồ thị vector SVG.";
+      set({ notice: nextNotice("error", msg) });
+      return false;
+    }
+  },
+
+  exportWorkspacePng: async () => {
+    const { activeDocument, graph } = get();
+    if (!activeDocument || !graph || graph.nodes.length === 0) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Chưa có bản đồ tri thức để xuất ảnh PNG Retina.",
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const visible = computeVisibleGraph(
+        graph.nodes,
+        graph.edges,
+        extractCollapsedNodeIds(graph),
+      );
+      const svgContent = renderAtlasToSvg(graph, {
+        title: activeDocument.title,
+        format: activeDocument.format,
+        fileName: activeDocument.fileName,
+      });
+      const pngBlob = await renderSvgToPngBlob(svgContent, 2);
+      const fileName = buildExportFileName(activeDocument.title, ".png");
+      triggerBrowserBlobDownload(pngBlob, fileName);
+      set({
+        notice: nextNotice(
+          "success",
+          `Đã xuất ảnh Retina 2x "${fileName}" (${visible.nodes.length} nút hiển thị).`,
+        ),
+      });
+      return true;
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Không thể kết xuất ảnh PNG Retina 2x.";
+      set({ notice: nextNotice("error", msg) });
+      return false;
+    }
+  },
+
+  exportWorkspaceObsidianCanvas: () => {
+    const { activeDocument, graph } = get();
+    if (!activeDocument || !graph || graph.nodes.length === 0) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Chưa có bản đồ tri thức để xuất Obsidian Canvas (.canvas).",
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const visible = computeVisibleGraph(
+        graph.nodes,
+        graph.edges,
+        extractCollapsedNodeIds(graph),
+      );
+      const canvasJson = exportAtlasToObsidianCanvas(graph, {
+        title: activeDocument.title,
+        format: activeDocument.format,
+        fileName: activeDocument.fileName,
+      });
+      const fileName = buildExportFileName(activeDocument.title, ".canvas");
+      triggerBrowserDownload(
+        canvasJson,
+        fileName,
+        "application/json;charset=utf-8",
+      );
+      set({
+        notice: nextNotice(
+          "success",
+          `Đã xuất Obsidian Canvas "${fileName}" (${visible.nodes.length} nút, ${visible.edges.length} cạnh · JSON Canvas 1.0).`,
+        ),
+      });
+      return true;
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Không thể xuất tệp Obsidian Canvas (.canvas).";
+      set({ notice: nextNotice("error", msg) });
+      return false;
+    }
+  },
+
+  exportWorkspaceAnkiCsv: () => {
+    const { activeDocument, graph } = get();
+    if (!activeDocument || !graph || graph.nodes.length === 0) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Chưa có bản đồ tri thức để xuất thẻ ôn tập Anki (.csv).",
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const meta = {
+        title: activeDocument.title,
+        format: activeDocument.format,
+        fileName: activeDocument.fileName,
+      };
+      const cards = buildAnkiFlashcards(graph, meta);
+      if (cards.length === 0) {
+        set({
+          notice: nextNotice(
+            "warning",
+            "Chưa có nút khái niệm, bằng chứng hoặc câu hỏi đang mở để tạo thẻ ôn Anki.",
+          ),
+        });
+        return false;
+      }
+
+      const csvContent = exportAtlasToAnkiCsv(graph, meta);
+      const fileName = buildExportFileName(activeDocument.title, ".csv");
+      triggerBrowserDownload(csvContent, fileName, "text/csv;charset=utf-8");
+      set({
+        notice: nextNotice(
+          "success",
+          `Đã xuất ${cards.length} thẻ ôn tập Anki "${fileName}" (UTF-8 BOM · RFC 4180).`,
+        ),
+      });
+      return true;
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Không thể xuất thẻ ôn tập Anki (.csv).";
       set({ notice: nextNotice("error", msg) });
       return false;
     }

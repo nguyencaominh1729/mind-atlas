@@ -6,15 +6,19 @@ import {
   Crosshair,
   Download,
   FileCode2,
+  FileImage,
   FileJson,
   FileText,
   GitBranchPlus,
+  GraduationCap,
   KeyRound,
+  LayoutDashboard,
   LayoutGrid,
   Layers,
   Maximize2,
   Network,
   PanelLeft,
+  PenTool,
   Pencil,
   Play,
   Plus,
@@ -62,6 +66,10 @@ type PaletteAction =
   | { type: "byok" }
   | { type: "export-json" }
   | { type: "export-md" }
+  | { type: "export-png" }
+  | { type: "export-svg" }
+  | { type: "export-canvas" }
+  | { type: "export-anki" }
   | { type: "import-json" };
 
 interface PaletteItem {
@@ -96,6 +104,10 @@ interface PaletteItem {
     | "key"
     | "json"
     | "md"
+    | "png"
+    | "svg"
+    | "obsidian-canvas"
+    | "anki"
     | "import";
   action: PaletteAction;
 }
@@ -167,6 +179,12 @@ export function CommandPalette({
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
   const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
   const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
+  const exportWorkspacePng = useAtlasStore((s) => s.exportWorkspacePng);
+  const exportWorkspaceSvg = useAtlasStore((s) => s.exportWorkspaceSvg);
+  const exportWorkspaceObsidianCanvas = useAtlasStore(
+    (s) => s.exportWorkspaceObsidianCanvas,
+  );
+  const exportWorkspaceAnkiCsv = useAtlasStore((s) => s.exportWorkspaceAnkiCsv);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -529,6 +547,26 @@ export function CommandPalette({
         action: { type: "export-json" },
       },
       {
+        id: "cmd:export-png",
+        group: "actions",
+        title: "Export ảnh Retina 2x (.png)",
+        subtitle: "Kết xuất ảnh PNG 2x sắc nét các nhánh đang mở để chèn slide/báo cáo",
+        keywords: "export xuat anh hinh image png retina 2x slide bao cao",
+        icon: "png",
+        disabled: !hasGraphNodes,
+        action: { type: "export-png" },
+      },
+      {
+        id: "cmd:export-svg",
+        group: "actions",
+        title: "Export đồ thị Vector (.svg)",
+        subtitle: "Xuất SVG thuần dữ liệu giữ bảng màu Editorial & tiếng Việt sắc nét",
+        keywords: "export xuat vector svg do thi figma inkscape",
+        icon: "svg",
+        disabled: !hasGraphNodes,
+        action: { type: "export-svg" },
+      },
+      {
         id: "cmd:export-md",
         group: "actions",
         title: "Export Markdown (.md)",
@@ -537,6 +575,26 @@ export function CommandPalette({
         icon: "md",
         disabled: !hasGraphNodes,
         action: { type: "export-md" },
+      },
+      {
+        id: "cmd:export-canvas",
+        group: "actions",
+        title: "Export Obsidian Canvas (.canvas)",
+        subtitle: "Xuất chuẩn JSON Canvas 1.0 giữ nguyên tọa độ, màu nút & hướng cạnh",
+        keywords: "export xuat obsidian canvas json knowledge graph",
+        icon: "obsidian-canvas",
+        disabled: !hasGraphNodes,
+        action: { type: "export-canvas" },
+      },
+      {
+        id: "cmd:export-anki",
+        group: "actions",
+        title: "Export thẻ ôn tập Anki (.csv)",
+        subtitle: "Tạo flashcard Front/Back/Tags chuẩn RFC 4180 kèm UTF-8 BOM",
+        keywords: "export xuat anki csv flashcard the on tap hoc tap spaced repetition",
+        icon: "anki",
+        disabled: !hasGraphNodes,
+        action: { type: "export-anki" },
       },
       {
         id: "cmd:import-json",
@@ -643,8 +701,20 @@ export function CommandPalette({
         case "export-json":
           exportWorkspaceJson();
           break;
+        case "export-png":
+          void exportWorkspacePng();
+          break;
+        case "export-svg":
+          exportWorkspaceSvg();
+          break;
         case "export-md":
           exportWorkspaceMarkdown();
+          break;
+        case "export-canvas":
+          exportWorkspaceObsidianCanvas();
+          break;
+        case "export-anki":
+          exportWorkspaceAnkiCsv();
           break;
         case "import-json":
           onTriggerImport();
@@ -673,7 +743,11 @@ export function CommandPalette({
       onToggleReader,
       setByokModalOpen,
       exportWorkspaceJson,
+      exportWorkspacePng,
+      exportWorkspaceSvg,
       exportWorkspaceMarkdown,
+      exportWorkspaceObsidianCanvas,
+      exportWorkspaceAnkiCsv,
       onTriggerImport,
     ],
   );
@@ -806,8 +880,16 @@ export function CommandPalette({
         return <KeyRound className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
       case "json":
         return <FileJson className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />;
+      case "png":
+        return <FileImage className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "svg":
+        return <PenTool className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />;
       case "md":
         return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />;
+      case "obsidian-canvas":
+        return <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-[#C8C4BA]" strokeWidth={1.5} aria-hidden="true" />;
+      case "anki":
+        return <GraduationCap className="h-3.5 w-3.5 shrink-0 text-accent-terracotta" strokeWidth={1.5} aria-hidden="true" />;
       case "import":
         return <Upload className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
       default:
