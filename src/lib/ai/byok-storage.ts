@@ -42,14 +42,25 @@ export function clearStoredGeminiApiKey(): void {
 }
 
 /**
- * Formats an API key for safe display in settings UI (e.g. `AIza••••x9Qz`).
+ * Validates that a user-entered Gemini API key is structurally plausible without
+ * assuming a single prefix (supports both current `AQ.` keys and legacy `AIza` keys).
+ */
+export function isValidGeminiApiKeyFormat(apiKey: string): boolean {
+  const trimmed = apiKey.trim();
+  return trimmed.length >= 10 && !/\s/.test(trimmed);
+}
+
+/**
+ * Formats an API key for safe display in settings UI, supporting both current
+ * `AQ.` keys (`AQ.Ab••••x9Qz`) and legacy `AIza` keys (`AIza••••x9Qz`).
  */
 export function maskApiKey(apiKey: string | null): string | null {
   if (!apiKey) return null;
   const trimmed = apiKey.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.length <= 8) return "••••••••";
-  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+  const prefixLen = trimmed.startsWith("AQ.") && trimmed.length > 10 ? 5 : 4;
+  return `${trimmed.slice(0, prefixLen)}••••${trimmed.slice(-4)}`;
 }
 
 export function getStoredAtlasLanguage(): AtlasLanguage {

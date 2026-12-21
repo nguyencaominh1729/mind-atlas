@@ -24,6 +24,6 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
   1. `pdfjs-dist@6.5.438`: Dynamic client-only `import("pdfjs-dist")` only; set `GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs"` before `getDocument`; pass `{ canvas, viewport }` to `page.render(...)`.
   2. `@xyflow/react@13.1.0`: Legacy `useStore` removed — use `useViewportStore((s) => ...)` / `useNodesStore` / `useEdgesStore` / `useSelectionStore`; type nodes with `NodeProps<AtlasFlowNode>`.
   3. `ai@7.1.16`: `streamObject` & `result.toTextStreamResponse()` deprecated — use `streamText` + `Output.object({ schema })` and stream throttled deltas from `result.partialOutputStream` over `POST /api/analyze` NDJSON.
-  4. `@ai-sdk/google@4.0.147`: `createGoogleGenerativeAI` deprecated — use `createGoogle({ apiKey })` (default `gemini-2.5-flash`) and `GoogleLanguageModelOptions` in `providerOptions.google`.
+  4. `@ai-sdk/google@4.0.147`: `createGoogleGenerativeAI` deprecated — use `createGoogle({ apiKey })` (default `gemini-3.5-flash-lite`, `thinkingConfig: { thinkingLevel: "minimal" }`; `gemini-2.5-flash` deprecated 2026-12-01) and `GoogleLanguageModelOptions` in `providerOptions.google`.
   5. `react-resizable-panels@4.27.6`: Exports renamed to `Group`, `Panel`, `Separator` (not `PanelGroup` / `PanelResizeHandle`).
 - **Turbopack Safety:** Import ELK strictly via `import ELK from "elkjs/lib/elk.bundled.js"` (bundled build + `.d.ts` verified; avoids `web-worker` resolution errors).

@@ -1,16 +1,21 @@
+import { APICallError, NoOutputGeneratedError, RetryError } from "ai";
 import { describe, expect, it } from "vitest";
 import { POST as analyzePost } from "@/app/api/analyze/route";
+import { isValidGeminiApiKeyFormat, maskApiKey } from "@/lib/ai/byok-storage";
 import { parseNdjsonByteStream } from "@/lib/ai/client-stream";
 import { buildAtlasGraphFromSynthesis } from "@/lib/ai/graph-mapper";
 import {
   createAtlasNdjsonStream,
   DEFAULT_PARTIAL_THROTTLE_MS,
+  redactSensitiveText,
   sanitizeAnalyzeError,
 } from "@/lib/ai/ndjson-stream";
-import type {
-  AtlasSynthesisBatch,
-  NdjsonEvent,
-  PartialAtlasSynthesisBatch,
+import {
+  DEFAULT_GEMINI_MODEL_ID,
+  resolveGeminiModelId,
+  type AtlasSynthesisBatch,
+  type NdjsonEvent,
+  type PartialAtlasSynthesisBatch,
 } from "@/lib/ai/schemas";
 import { createInstantDemoBundle } from "@/lib/demo/instant-demo";
 import { alignQuoteToAnchors } from "@/lib/parsers/anchor-aligner";
@@ -180,6 +185,139 @@ describe("ndjson-stream emitter (throttle >= 120ms, immediate flush on node grow
 
     const aborted = sanitizeAnalyzeError(new DOMException("Aborted", "AbortError"));
     expect(aborted.code).toBe("ABORTED");
+  });
+
+  it("redacts AQ., AIza, and exact caller apiKey values in all error strings", () => {
+    const aqKey = "AQ.Ab8RN6L-DemoSecretToken_998877.xyz";
+    const aizaKey = "AIzaSyLegacySecretKey_1122334455";
+    const customKey = "custom-tenant-secret-token-42";
+
+    const scrubbed = redactSensitiveText(
+      `Upstream failed for ${aqKey}, fallback ${aizaKey}, custom ${customKey}, url ?key=secret123`,
+      customKey,
+    );
+    expect(scrubbed).not.toContain("AQ.Ab8RN6L");
+    expect(scrubbed).not.toContain("AIzaSyLegacySecretKey");
+    expect(scrubbed).not.toContain(customKey);
+    expect(scrubbed).not.toContain("secret123");
+    expect(scrubbed).toContain("[REDACTED]");
+
+    expect(isValidGeminiApiKeyFormat(aqKey)).toBe(true);
+    expect(isValidGeminiApiKeyFormat(aizaKey)).toBe(true);
+    expect(isValidGeminiApiKeyFormat("short")).toBe(false);
+    expect(maskApiKey(aqKey)).toBe("AQ.Ab••••.xyz");
+    expect(maskApiKey(aizaKey)).toBe("AIza••••4455");
+  });
+
+  it("unwraps ai@7 RetryError & APICallError into exact 400/401/403/404/429 classifications with sanitized Google details", async () => {
+    const aqKey = "AQ.TestSecretKey_AlphaBeta99";
+
+    const err400 = new APICallError({
+      message: "Invalid argument",
+      url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({
+        error: {
+          code: 400,
+          status: "INVALID_ARGUMENT",
+          message: `Schema error with key ${aqKey}`,
+        },
+      }),
+      isRetryable: false,
+    });
+    const res400 = sanitizeAnalyzeError(err400, { apiKey: aqKey });
+    expect(res400.code).toBe("INVALID_REQUEST");
+    expect(res400.status).toBe(400);
+    expect(res400.message).toContain("INVALID_ARGUMENT");
+    expect(res400.message).not.toContain(aqKey);
+
+    const err403 = new APICallError({
+      message: "Access token type unsupported",
+      url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+      requestBodyValues: {},
+      statusCode: 403,
+      responseBody: JSON.stringify({
+        error: {
+          code: 403,
+          status: "PERMISSION_DENIED",
+          message: `ACCESS_TOKEN_TYPE_UNSUPPORTED for ${aqKey}`,
+        },
+      }),
+      isRetryable: false,
+    });
+    const res403 = sanitizeAnalyzeError(err403, { apiKey: aqKey });
+    expect(res403.code).toBe("INVALID_API_KEY");
+    expect(res403.status).toBe(403);
+    expect(res403.message).toContain("PERMISSION_DENIED");
+    expect(res403.message).not.toContain(aqKey);
+
+    const err404 = new APICallError({
+      message: "Not found",
+      url: "https://generativelanguage.googleapis.com/v1beta/models/unknown-model:streamGenerateContent",
+      requestBodyValues: {},
+      statusCode: 404,
+      responseBody: JSON.stringify({
+        error: {
+          code: 404,
+          status: "NOT_FOUND",
+          message: "models/unknown-model is not found for API version v1beta",
+        },
+      }),
+      isRetryable: false,
+    });
+    const res404 = sanitizeAnalyzeError(err404);
+    expect(res404.code).toBe("MODEL_NOT_FOUND");
+    expect(res404.status).toBe(404);
+
+    const err429Inner = new APICallError({
+      message: "Quota exceeded",
+      url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+      requestBodyValues: {},
+      statusCode: 429,
+      responseBody: JSON.stringify({
+        error: {
+          code: 429,
+          status: "RESOURCE_EXHAUSTED",
+          message: "Rate limit exceeded for gemini-3.5-flash-lite",
+        },
+      }),
+      isRetryable: true,
+    });
+    const retry429 = new RetryError({
+      message: "Failed after 3 attempts.",
+      reason: "maxRetriesExceeded",
+      errors: [err429Inner],
+    });
+    const res429 = sanitizeAnalyzeError(retry429);
+    expect(res429.code).toBe("RATE_LIMITED");
+    expect(res429.status).toBe(429);
+    expect(res429.message).toContain("RESOURCE_EXHAUSTED");
+
+    // Verify createAtlasNdjsonStream surfaces onError upstream APICallError instead of NoOutputGeneratedError
+    async function* emptyPartialSource(): AsyncGenerator<PartialAtlasSynthesisBatch> {
+      // ai@7 partialOutputStream finishes with 0 items when provider errors
+    }
+    const streamWithSwallowedErr = createAtlasNdjsonStream(
+      {
+        partialOutputStream: emptyPartialSource(),
+        output: Promise.reject(
+          new NoOutputGeneratedError({ message: "No output generated. Check the stream for errors." }),
+        ),
+      },
+      {
+        apiKey: aqKey,
+        getStreamError: () => err400,
+      },
+    );
+    const events = await readNdjsonLines(streamWithSwallowedErr);
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe("error");
+    if (events[0].type === "error") {
+      expect(events[0].code).toBe("INVALID_REQUEST");
+      expect(events[0].status).toBe(400);
+      expect(events[0].message).not.toContain(aqKey);
+    }
   });
 });
 
@@ -413,5 +551,87 @@ describe("POST /api/analyze Route Handler auth & Zod validation contracts", () =
     expect(body.type).toBe("error");
     expect(body.code).toBe("INVALID_REQUEST");
     expect(body.message).not.toContain("AIzaSyTestValidationKeyOnly");
+  });
+
+  it("defaults route.ts to gemini-3.5-flash-lite with thinkingLevel=minimal, accepts AQ. keys, and unwraps upstream 400 errors over NDJSON", async () => {
+    expect(DEFAULT_GEMINI_MODEL_ID).toBe("gemini-3.5-flash-lite");
+    expect(resolveGeminiModelId(null, null)).toBe("gemini-3.5-flash-lite");
+    expect(resolveGeminiModelId("gemini-3.6-flash", null)).toBe("gemini-3.6-flash");
+    expect(resolveGeminiModelId("bad/../../model", null)).toBe("gemini-3.5-flash-lite");
+
+    const aqKey = "AQ.RouteIntegrationTestKey_778899";
+    const originalFetch = globalThis.fetch;
+    const captured: {
+      url: string;
+      apiKeyHeader: string | null;
+      body: Record<string, unknown> | null;
+    } = {
+      url: "",
+      apiKeyHeader: null,
+      body: null,
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      captured.url = String(input);
+      const headers = new Headers(init?.headers);
+      captured.apiKeyHeader = headers.get("x-goog-api-key");
+      if (typeof init?.body === "string") {
+        captured.body = JSON.parse(init.body) as Record<string, unknown>;
+      }
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 400,
+            status: "INVALID_ARGUMENT",
+            message: `Simulated schema test failure for ${aqKey}`,
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const request = new Request("http://localhost:3000/api/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-gemini-api-key": aqKey,
+        },
+        body: JSON.stringify({
+          documentId: "doc_live_check",
+          documentTitle: "Kiểm thử model mặc định",
+          format: "pptx",
+          mode: "initial",
+          language: "vi",
+          units: [{ unitIndex: 1, text: "Nội dung kiểm thử streaming NDJSON." }],
+        }),
+      });
+
+      const response = await analyzePost(request);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("application/x-ndjson");
+      expect(response.body).not.toBeNull();
+
+      const events = await readNdjsonLines(response.body!);
+      expect(captured.url).toContain("/models/gemini-3.5-flash-lite:streamGenerateContent");
+      expect(captured.apiKeyHeader).toBe(aqKey);
+
+      const genConfig = (captured.body?.generationConfig ?? {}) as Record<string, unknown>;
+      expect(genConfig.thinkingConfig).toEqual({ thinkingLevel: "minimal" });
+      expect(genConfig.temperature).toBeUndefined();
+      expect(genConfig.topP).toBeUndefined();
+      expect(genConfig.topK).toBeUndefined();
+
+      expect(events).toHaveLength(1);
+      expect(events[0].type).toBe("error");
+      if (events[0].type === "error") {
+        expect(events[0].code).toBe("INVALID_REQUEST");
+        expect(events[0].status).toBe(400);
+        expect(events[0].message).toContain("INVALID_ARGUMENT");
+        expect(events[0].message).not.toContain(aqKey);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

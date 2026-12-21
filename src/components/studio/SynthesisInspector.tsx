@@ -546,9 +546,13 @@ export function SynthesisInspector() {
                         ? "Yêu cầu Gemini API Key (BYOK)"
                         : synthesisState.errorCode === "INVALID_API_KEY"
                           ? "API Key không hợp lệ (401/403)"
-                          : synthesisState.errorCode === "RATE_LIMITED"
-                            ? "Quá giới hạn tần suất (429)"
-                            : "Lỗi tổng hợp AI"}
+                          : synthesisState.errorCode === "MODEL_NOT_FOUND"
+                            ? "Không tìm thấy mô hình Gemini (404)"
+                            : synthesisState.errorCode === "RATE_LIMITED"
+                              ? "Quá giới hạn tần suất (429)"
+                              : synthesisState.errorCode === "INVALID_REQUEST"
+                                ? "Yêu cầu / Schema không hợp lệ (400)"
+                                : "Lỗi tổng hợp AI"}
                     </span>
                     <button
                       type="button"
@@ -640,7 +644,7 @@ export function SynthesisInspector() {
                     <strong className="font-medium text-text-primary">Generate Atlas</strong> để
                     stream cây tri thức phân cấp qua{" "}
                     <code className="font-mono text-[11.5px] text-text-primary">
-                      gemini-2.5-flash
+                      gemini-3.5-flash-lite
                     </code>{" "}
                     và tự động gắn trích dẫn tọa độ{" "}
                     <span className="font-mono text-[11.5px] text-accent-amber">0..1</span>.
@@ -674,7 +678,7 @@ export function SynthesisInspector() {
                   <div className="studio-streaming-card rounded-[8px] border border-status-streaming bg-surface-elevated p-4">
                     <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em] text-status-streaming">
                       <span className="h-2 w-2 rounded-full bg-status-streaming" />
-                      Đang khởi tạo luồng NDJSON từ gemini-2.5-flash…
+                      Đang khởi tạo luồng NDJSON từ gemini-3.5-flash-lite…
                     </div>
                     <p className="mt-1.5 text-[12.5px] text-text-tertiary">
                       Các nút tri thức sẽ xuất hiện ngay khi hoàn tất nút đầu tiên và tự động

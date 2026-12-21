@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { isValidGeminiApiKeyFormat } from "@/lib/ai/byok-storage";
 import { useAtlasStore } from "@/store/useAtlasStore";
 
 export function ByokSettingsModal() {
@@ -28,6 +29,7 @@ export function ByokSettingsModal() {
 
   const [keyDraft, setKeyDraft] = useState("");
   const [showKey, setShowKey] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   // Sync Zustand modal flag with native top-layer <dialog>.showModal() / close()
   useEffect(() => {
@@ -53,6 +55,7 @@ export function ByokSettingsModal() {
       dialog.returnValue = "";
       setKeyDraft("");
       setShowKey(false);
+      setValidationError(null);
       setByokModalOpen(false);
     };
 
@@ -102,9 +105,16 @@ export function ByokSettingsModal() {
     event.preventDefault();
     const trimmed = keyDraft.trim();
     if (!trimmed) return;
+    if (!isValidGeminiApiKeyFormat(trimmed)) {
+      setValidationError(
+        "Khóa API không hợp lệ (không được chứa khoảng trắng và tối thiểu 10 ký tự; hỗ trợ khóa AQ. và AIza).",
+      );
+      return;
+    }
     saveByokKey(trimmed);
     setKeyDraft("");
     setShowKey(false);
+    setValidationError(null);
     dialogRef.current?.close();
   };
 
@@ -112,6 +122,7 @@ export function ByokSettingsModal() {
     removeByokKey();
     setKeyDraft("");
     setShowKey(false);
+    setValidationError(null);
   };
 
   const closedByProp = { closedby: "any" } as Record<string, string>;
@@ -137,7 +148,7 @@ export function ByokSettingsModal() {
               Cài đặt Gemini API Key (BYOK)
             </h1>
             <p className="font-mono text-[10.5px] text-text-tertiary">
-              Model mặc định: gemini-2.5-flash · Structured NDJSON
+              Model mặc định: gemini-3.5-flash-lite · Structured NDJSON
             </p>
           </div>
         </div>
@@ -180,6 +191,11 @@ export function ByokSettingsModal() {
                   : "Instant Demo vẫn hoạt động với 0 lệnh gọi API"}
               </div>
             </div>
+            {validationError ? (
+              <p role="alert" className="mt-1.5 text-[11.5px] text-status-danger">
+                {validationError}
+              </p>
+            ) : null}
           </div>
 
           {hasByokKey ? (
@@ -209,8 +225,11 @@ export function ByokSettingsModal() {
                 id={inputId}
                 type={showKey ? "text" : "password"}
                 value={keyDraft}
-                onChange={(e) => setKeyDraft(e.target.value)}
-                placeholder="AIzaSy..."
+                onChange={(e) => {
+                  setKeyDraft(e.target.value);
+                  if (validationError) setValidationError(null);
+                }}
+                placeholder="AQ.... hoặc AIza..."
                 autoFocus
                 autoComplete="off"
                 spellCheck={false}
@@ -229,6 +248,11 @@ export function ByokSettingsModal() {
                 )}
               </button>
             </div>
+            {validationError ? (
+              <p role="alert" className="mt-1.5 text-[11.5px] text-status-danger">
+                {validationError}
+              </p>
+            ) : null}
           </div>
 
           {/* Privacy & Architecture Notice */}
@@ -279,6 +303,11 @@ export function ByokSettingsModal() {
                 Lưu API Key
               </button>
             </div>
+            {validationError ? (
+              <p role="alert" className="mt-1.5 text-[11.5px] text-status-danger">
+                {validationError}
+              </p>
+            ) : null}
           </div>
         </form>
       </div>

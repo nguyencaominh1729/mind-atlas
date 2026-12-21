@@ -163,11 +163,15 @@ export async function streamAtlasAnalysis(
     let errorCode: AnalyzeErrorCode =
       response.status === 401
         ? "MISSING_API_KEY"
-        : response.status === 429
-          ? "RATE_LIMITED"
-          : response.status === 400
-            ? "INVALID_REQUEST"
-            : "MODEL_ERROR";
+        : response.status === 403
+          ? "INVALID_API_KEY"
+          : response.status === 404
+            ? "MODEL_NOT_FOUND"
+            : response.status === 429
+              ? "RATE_LIMITED"
+              : response.status === 400
+                ? "INVALID_REQUEST"
+                : "MODEL_ERROR";
     let errorMessage = `Máy chủ trả về lỗi HTTP ${response.status}.`;
 
     try {

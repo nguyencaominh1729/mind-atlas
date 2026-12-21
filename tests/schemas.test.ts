@@ -167,11 +167,15 @@ describe("AI request & flat structured output Zod v4 schemas", () => {
     expect(sampleBatch.nodes).toHaveLength(2);
     expect(sampleBatch.edges).toHaveLength(1);
 
-    // Ensure JSON Schema emitted by Zod v4 is strictly flat (no recursive $ref or prefixItems tuples)
+    // Ensure JSON Schema emitted by Zod v4 is strictly flat and free of
+    // keywords that break or bloat Gemini 3.5 Flash-Lite structuredOutputs
     const jsonSchema = z.toJSONSchema(atlasSynthesisBatchSchema);
     const serialized = JSON.stringify(jsonSchema);
     expect(serialized).not.toContain('"$ref"');
     expect(serialized).not.toContain('"prefixItems"');
+    expect(serialized).not.toContain('"minLength"');
+    expect(serialized).not.toContain('"maxItems"');
+    expect(serialized).not.toContain("9007199254740991");
 
     // Reject missing required citation fields
     const missingQuote = atlasSynthesisBatchSchema.safeParse({

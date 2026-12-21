@@ -12,13 +12,12 @@ import { buildAnalyzePrompts } from "@/lib/ai/prompts";
 import {
   analyzeRequestSchema,
   atlasSynthesisBatchSchema,
+  resolveGeminiModelId,
 } from "@/lib/ai/schemas";
 
 // Next.js 16 `cacheComponents: true` enforces the default Node.js runtime for
 // all Route Handlers and disallows the explicit `export const runtime` config.
 export const maxDuration = 60;
-
-const DEFAULT_GEMINI_MODEL_ID = "gemini-2.5-flash";
 
 const ERROR_JSON_HEADERS: Readonly<Record<string, string>> = {
   "Content-Type": "application/json; charset=utf-8",
@@ -91,11 +90,22 @@ export async function POST(request: Request): Promise<Response> {
   // 4) Stream flat structured output over NDJSON via ai@7 + @ai-sdk/google@4
   try {
     const { system, prompt } = buildAnalyzePrompts(parsed.data);
+    const modelId = resolveGeminiModelId(
+      request.headers.get("x-gemini-model"),
+      process.env.GEMINI_MODEL_ID,
+    );
     const googleProvider = createGoogle({ apiKey });
-    const model = googleProvider(DEFAULT_GEMINI_MODEL_ID);
+    const model = googleProvider(modelId);
+
+    // Gemini 3.x uses thinkingLevel (never legacy thinkingBudget) and default sampling
     const googleOptions: GoogleLanguageModelOptions = {
       structuredOutputs: true,
+      thinkingConfig: {
+        thinkingLevel: "minimal",
+      },
     };
+
+    let capturedStreamError: unknown = null;
 
     const result = streamText({
       model,
@@ -106,6 +116,9 @@ export async function POST(request: Request): Promise<Response> {
       providerOptions: {
         google: googleOptions,
       },
+      onError: ({ error }) => {
+        capturedStreamError = error;
+      },
     });
 
     const ndjsonStream = createAtlasNdjsonStream(
@@ -115,6 +128,8 @@ export async function POST(request: Request): Promise<Response> {
       },
       {
         signal: request.signal,
+        apiKey,
+        getStreamError: () => capturedStreamError,
       },
     );
 
@@ -123,7 +138,10 @@ export async function POST(request: Request): Promise<Response> {
       headers: NDJSON_HEADERS,
     });
   } catch (error) {
-    const sanitized = sanitizeAnalyzeError(error, request.signal);
+    const sanitized = sanitizeAnalyzeError(error, {
+      signal: request.signal,
+      apiKey,
+    });
     return new Response(
       JSON.stringify({
         type: "error",

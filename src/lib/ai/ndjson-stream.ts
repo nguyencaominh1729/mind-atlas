@@ -1,3 +1,4 @@
+import { APICallError, NoOutputGeneratedError, RetryError } from "ai";
 import {
   atlasSynthesisBatchSchema,
   type AnalyzeErrorCode,
@@ -29,6 +30,16 @@ export interface CreateNdjsonStreamOptions {
   throttleMs?: number;
   now?: () => number;
   signal?: AbortSignal;
+  /** Optional raw API key used exclusively for redaction defense-in-depth */
+  apiKey?: string;
+  /** Retrieves upstream provider errors captured via `streamText({ onError })` */
+  getStreamError?: () => unknown;
+}
+
+export interface SanitizeAnalyzeErrorOptions {
+  signal?: AbortSignal;
+  /** Optional raw API key value to scrub verbatim from any upstream error text */
+  apiKey?: string;
 }
 
 export interface SanitizedAnalyzeError {
@@ -37,29 +48,89 @@ export interface SanitizedAnalyzeError {
   status: number;
 }
 
-const API_KEY_PATTERN = /AIza[0-9A-Za-z\-_]{10,}|([?&]key=)[^&\s]+/gi;
-
-function scrubSensitiveTokens(raw: string): string {
-  return raw.replace(API_KEY_PATTERN, "[REDACTED]").trim();
+interface ExtractedProviderError {
+  statusCode?: number;
+  providerStatus?: string;
+  providerMessage?: string;
+  rawMessage: string;
 }
 
-function readErrorStatusCode(error: unknown): number | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  const record = error as Record<string, unknown>;
+const API_KEY_PATTERNS = [
+  /AIza[0-9A-Za-z\-_]{8,}/g,
+  /AQ\.[0-9A-Za-z._\-]{6,}/g,
+  /([?&]key=)[^&\s"']+/gi,
+  /((?:x-goog-api-key|x-gemini-api-key|authorization)\s*[:=]\s*["']?)[^\s"',}]+/gi,
+];
 
-  if (typeof record.statusCode === "number" && Number.isFinite(record.statusCode)) {
-    return record.statusCode;
-  }
-  if (typeof record.status === "number" && Number.isFinite(record.status)) {
-    return record.status;
-  }
-  if (typeof record.cause === "object" && record.cause !== null) {
-    return readErrorStatusCode(record.cause);
-  }
-  return undefined;
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function readErrorMessage(error: unknown): string {
+/**
+ * Scrubs Google AI Studio keys (`AIza...`, `AQ....`), query/header secrets,
+ * and the exact caller-supplied `apiKey` value before returning any text to clients.
+ */
+export function redactSensitiveText(raw: string, apiKey?: string): string {
+  let scrubbed = raw;
+  const trimmedKey = apiKey?.trim();
+  if (trimmedKey && trimmedKey.length >= 4) {
+    scrubbed = scrubbed.replace(
+      new RegExp(escapeRegExp(trimmedKey), "g"),
+      "[REDACTED]",
+    );
+  }
+  scrubbed = scrubbed
+    .replace(API_KEY_PATTERNS[0], "[REDACTED]")
+    .replace(API_KEY_PATTERNS[1], "[REDACTED]")
+    .replace(API_KEY_PATTERNS[2], "$1[REDACTED]")
+    .replace(API_KEY_PATTERNS[3], "$1[REDACTED]");
+
+  return scrubbed.replace(/\s+/g, " ").trim();
+}
+
+function truncateDetail(detail: string, maxLen = 220): string {
+  if (detail.length <= maxLen) return detail;
+  return `${detail.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function parseGoogleErrorJson(rawBody: string): {
+  status?: string;
+  message?: string;
+  code?: number;
+} | null {
+  try {
+    const parsed: unknown = JSON.parse(rawBody);
+    return extractGoogleErrorObject(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function extractGoogleErrorObject(value: unknown): {
+  status?: string;
+  message?: string;
+  code?: number;
+} | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const target =
+    typeof record.error === "object" && record.error !== null
+      ? (record.error as Record<string, unknown>)
+      : record;
+
+  const status = typeof target.status === "string" ? target.status : undefined;
+  const message =
+    typeof target.message === "string" ? target.message : undefined;
+  const code =
+    typeof target.code === "number" && Number.isFinite(target.code)
+      ? target.code
+      : undefined;
+
+  if (!status && !message && code === undefined) return null;
+  return { status, message, code };
+}
+
+function readMessageFromUnknown(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
   if (typeof error === "object" && error !== null) {
@@ -69,23 +140,147 @@ function readErrorMessage(error: unknown): string {
   return "";
 }
 
+/**
+ * Unrolls `ai@7` `RetryError.lastError`, `APICallError` (`statusCode`,
+ * `responseBody`, `data.error`), and nested `cause` chains to recover the real
+ * upstream HTTP status and Google error payload.
+ */
+function extractProviderError(error: unknown): ExtractedProviderError {
+  let statusCode: number | undefined;
+  let providerStatus: string | undefined;
+  let providerMessage: string | undefined;
+  let rawMessage = readMessageFromUnknown(error);
+
+  const visited = new Set<unknown>();
+  const queue: unknown[] = [error];
+
+  while (queue.length > 0 && visited.size < 16) {
+    const current = queue.shift();
+    if (current == null || visited.has(current)) continue;
+    visited.add(current);
+
+    // 1) ai@7 RetryError -> unwrap lastError and errors[]
+    if (RetryError.isInstance(current)) {
+      if (current.lastError) queue.unshift(current.lastError);
+      if (Array.isArray(current.errors) && current.errors.length > 0) {
+        queue.push(current.errors[current.errors.length - 1]);
+      }
+    }
+
+    // 2) ai@7 APICallError -> direct statusCode, data, responseBody
+    if (APICallError.isInstance(current)) {
+      if (statusCode === undefined && typeof current.statusCode === "number") {
+        statusCode = current.statusCode;
+      }
+      if (!rawMessage && current.message) {
+        rawMessage = current.message;
+      }
+      if (current.data !== undefined) {
+        const fromData = extractGoogleErrorObject(current.data);
+        if (fromData) {
+          providerStatus ??= fromData.status;
+          providerMessage ??= fromData.message;
+          statusCode ??= fromData.code;
+        }
+      }
+      if (typeof current.responseBody === "string" && current.responseBody.trim()) {
+        const fromBody = parseGoogleErrorJson(current.responseBody);
+        if (fromBody) {
+          providerStatus ??= fromBody.status;
+          providerMessage ??= fromBody.message;
+          statusCode ??= fromBody.code;
+        }
+      }
+    }
+
+    // 3) Duck-typed inspection for serialized / custom / mocked RetryError & APICallError objects
+    if (typeof current === "object") {
+      const rec = current as Record<string, unknown>;
+
+      if (rec.lastError !== undefined) {
+        queue.unshift(rec.lastError);
+      }
+      if (Array.isArray(rec.errors) && rec.errors.length > 0) {
+        queue.push(rec.errors[rec.errors.length - 1]);
+      }
+      if (rec.cause !== undefined) {
+        queue.push(rec.cause);
+      }
+
+      if (statusCode === undefined) {
+        if (typeof rec.statusCode === "number" && Number.isFinite(rec.statusCode)) {
+          statusCode = rec.statusCode;
+        } else if (typeof rec.status === "number" && Number.isFinite(rec.status)) {
+          statusCode = rec.status;
+        }
+      }
+
+      if (rec.data !== undefined) {
+        const fromData = extractGoogleErrorObject(rec.data);
+        if (fromData) {
+          providerStatus ??= fromData.status;
+          providerMessage ??= fromData.message;
+          statusCode ??= fromData.code;
+        }
+      }
+
+      if (typeof rec.responseBody === "string" && rec.responseBody.trim()) {
+        const fromBody = parseGoogleErrorJson(rec.responseBody);
+        if (fromBody) {
+          providerStatus ??= fromBody.status;
+          providerMessage ??= fromBody.message;
+          statusCode ??= fromBody.code;
+        }
+      }
+
+      if (typeof rec.message === "string" && rec.message.trim()) {
+        if (!rawMessage || rawMessage.startsWith("Failed after")) {
+          rawMessage = rec.message;
+        }
+      }
+    }
+  }
+
+  return { statusCode, providerStatus, providerMessage, rawMessage };
+}
+
 function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
   if (error instanceof DOMException && error.name === "AbortError") return true;
   if (error instanceof Error && error.name === "AbortError") return true;
-  const msg = readErrorMessage(error).toLowerCase();
+  const msg = readMessageFromUnknown(error).toLowerCase();
   return msg.includes("aborted") || msg.includes("abort");
 }
 
+function formatCleanDetail(
+  extracted: ExtractedProviderError,
+  apiKey?: string,
+): string | null {
+  const base = extracted.providerMessage || extracted.rawMessage;
+  if (!base) return null;
+  const clean = truncateDetail(redactSensitiveText(base, apiKey));
+  if (!clean) return null;
+  if (extracted.providerStatus) {
+    return `${extracted.providerStatus}: ${clean}`;
+  }
+  return clean;
+}
+
 /**
- * Normalizes provider/network/abort failures into safe, user-facing error payloads
- * that never expose API keys, credentials, or raw stack traces.
+ * Normalizes provider/network/abort failures into safe, diagnostic error
+ * payloads with accurate HTTP status codes (`400`, `401`, `403`, `404`, `429`)
+ * while strictly redacting `AIza...`, `AQ....`, and raw caller API keys.
  */
 export function sanitizeAnalyzeError(
   error: unknown,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | SanitizeAnalyzeErrorOptions,
 ): SanitizedAnalyzeError {
-  if (isAbortLikeError(error, signal)) {
+  const options: SanitizeAnalyzeErrorOptions =
+    signalOrOptions && "aborted" in signalOrOptions
+      ? { signal: signalOrOptions }
+      : (signalOrOptions ?? {});
+
+  if (isAbortLikeError(error, options.signal)) {
     return {
       code: "ABORTED",
       status: 499,
@@ -93,56 +288,98 @@ export function sanitizeAnalyzeError(
     };
   }
 
-  const statusCode = readErrorStatusCode(error);
-  const rawMessage = scrubSensitiveTokens(readErrorMessage(error));
-  const lower = rawMessage.toLowerCase();
+  const extracted = extractProviderError(error);
+  const statusCode = extracted.statusCode;
+  const detail = formatCleanDetail(extracted, options.apiKey);
+  const combinedLower = [
+    extracted.providerStatus ?? "",
+    extracted.providerMessage ?? "",
+    extracted.rawMessage,
+  ]
+    .join(" ")
+    .toLowerCase();
 
+  // 401 / 403 — Authentication / API Key / Unsupported Token Type
   if (
     statusCode === 401 ||
     statusCode === 403 ||
-    lower.includes("api_key_invalid") ||
-    lower.includes("api key not valid") ||
-    lower.includes("invalid api key") ||
-    lower.includes("permission_denied") ||
-    lower.includes("unauthorized")
+    combinedLower.includes("api_key_invalid") ||
+    combinedLower.includes("api key not valid") ||
+    combinedLower.includes("invalid api key") ||
+    combinedLower.includes("permission_denied") ||
+    combinedLower.includes("unauthenticated") ||
+    combinedLower.includes("unauthorized") ||
+    combinedLower.includes("access_token_type_unsupported")
   ) {
+    const httpStatus = statusCode === 403 ? 403 : 401;
     return {
       code: "INVALID_API_KEY",
-      status: statusCode === 403 ? 403 : 401,
-      message:
-        "Gemini API Key không hợp lệ hoặc không có quyền truy cập mô hình gemini-2.5-flash. Vui lòng kiểm tra lại trong Cài đặt API Key (BYOK).",
+      status: httpStatus,
+      message: detail
+        ? `Gemini API Key không hợp lệ hoặc không được cấp quyền (${httpStatus}): ${detail}`
+        : `Gemini API Key không hợp lệ hoặc không có quyền truy cập mô hình gemini-3.5-flash-lite (${httpStatus}). Vui lòng kiểm tra lại trong Cài đặt API Key (BYOK).`,
     };
   }
 
+  // 404 — Model Not Found
+  if (
+    statusCode === 404 ||
+    extracted.providerStatus === "NOT_FOUND" ||
+    combinedLower.includes("is not found for api version") ||
+    combinedLower.includes("models/") && combinedLower.includes("not found")
+  ) {
+    return {
+      code: "MODEL_NOT_FOUND",
+      status: 404,
+      message: detail
+        ? `Không tìm thấy mô hình Gemini yêu cầu (404): ${detail}`
+        : "Không tìm thấy mô hình Gemini yêu cầu (404). Vui lòng kiểm tra cấu hình model mặc định gemini-3.5-flash-lite.",
+    };
+  }
+
+  // 429 — Quota / Rate Limited
   if (
     statusCode === 429 ||
-    lower.includes("resource_exhausted") ||
-    lower.includes("quota") ||
-    lower.includes("rate limit") ||
-    lower.includes("too many requests")
+    extracted.providerStatus === "RESOURCE_EXHAUSTED" ||
+    combinedLower.includes("resource_exhausted") ||
+    combinedLower.includes("quota") ||
+    combinedLower.includes("rate limit") ||
+    combinedLower.includes("too many requests")
   ) {
     return {
       code: "RATE_LIMITED",
       status: 429,
-      message:
-        "Gemini API đang chạm giới hạn tần suất (429 / Quota). Vui lòng chờ vài giây rồi bấm Thử lại.",
+      message: detail
+        ? `Gemini API chạm giới hạn tần suất / quota (429): ${detail}`
+        : "Gemini API đang chạm giới hạn tần suất (429 / Quota). Vui lòng chờ vài giây rồi bấm Thử lại.",
     };
   }
 
-  if (statusCode === 400) {
+  // 400 — Bad Request / Schema / Payload rejected by Gemini
+  if (
+    statusCode === 400 ||
+    extracted.providerStatus === "INVALID_ARGUMENT" ||
+    extracted.providerStatus === "FAILED_PRECONDITION" ||
+    combinedLower.includes("invalid_argument")
+  ) {
     return {
       code: "INVALID_REQUEST",
       status: 400,
-      message:
-        "Yêu cầu gửi lên mô hình không hợp lệ hoặc tài liệu vượt ngưỡng xử lý. Hãy thử chọn dải trang nhỏ hơn.",
+      message: detail
+        ? `Yêu cầu bị Gemini từ chối (400): ${detail}`
+        : "Yêu cầu gửi lên mô hình không hợp lệ (400) hoặc vượt ngưỡng xử lý. Hãy thử chọn dải trang nhỏ hơn.",
     };
   }
 
+  // Upstream 5xx or unexpected model/stream failure
+  const fallbackStatus =
+    statusCode && statusCode >= 400 && statusCode <= 599 ? statusCode : 502;
   return {
     code: "MODEL_ERROR",
-    status: 502,
-    message:
-      "Không thể hoàn tất tổng hợp từ Gemini lúc này. Vui lòng kiểm tra kết nối mạng hoặc thử lại sau giây lát.",
+    status: fallbackStatus,
+    message: detail
+      ? `Lỗi từ Gemini (${fallbackStatus}): ${detail}`
+      : "Không thể hoàn tất tổng hợp từ Gemini lúc này. Vui lòng kiểm tra kết nối mạng hoặc thử lại sau giây lát.",
   };
 }
 
@@ -215,7 +452,8 @@ function buildSubstantiveSignature(snapshot: PartialAtlasSynthesisBatch): string
  * - Immediate flush whenever node count increments.
  * - Throttled (`>= 120ms`) emission for substantive field edits or edge updates.
  * - Duplicate / unchanged snapshots are dropped silently.
- * - Terminates with a validated `complete` event or a sanitized `error` event.
+ * - Terminates with a validated `complete` event or a sanitized `error` event
+ *   (recovering upstream `onError` failures when `NoOutputGeneratedError` fires).
  */
 export function createAtlasNdjsonStream(
   source: AtlasNdjsonStreamSource,
@@ -224,6 +462,8 @@ export function createAtlasNdjsonStream(
   const throttleMs = options?.throttleMs ?? DEFAULT_PARTIAL_THROTTLE_MS;
   const now = options?.now ?? (() => Date.now());
   const signal = options?.signal;
+  const apiKey = options?.apiKey;
+  const getStreamError = options?.getStreamError;
   const encoder = new TextEncoder();
 
   // Prevent unhandled rejection noise if partialOutputStream errors before `output` is awaited
@@ -299,6 +539,13 @@ export function createAtlasNdjsonStream(
           throw new DOMException("Aborted", "AbortError");
         }
 
+        // In ai@7, streamText delivers provider errors to `onError` while ending
+        // `partialOutputStream` cleanly; surface that real error before awaiting `output`.
+        const capturedBeforeOutput = getStreamError?.();
+        if (capturedBeforeOutput) {
+          throw capturedBeforeOutput;
+        }
+
         const completeOutput = atlasSynthesisBatchSchema.parse(
           await finalOutputPromise,
         );
@@ -309,7 +556,17 @@ export function createAtlasNdjsonStream(
           data: completeOutput,
         });
       } catch (error) {
-        const sanitized = sanitizeAnalyzeError(error, signal);
+        const upstreamError = getStreamError?.();
+        const rootError =
+          upstreamError &&
+          (NoOutputGeneratedError.isInstance(error) || upstreamError !== error)
+            ? upstreamError
+            : error;
+
+        const sanitized = sanitizeAnalyzeError(rootError, {
+          signal,
+          apiKey,
+        });
         emitEvent({
           type: "error",
           code: sanitized.code,

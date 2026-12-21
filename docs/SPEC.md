@@ -85,7 +85,7 @@ All library APIs below were verified against **Context7 MCP** and the exact inst
      import { Output, streamText } from "ai";
 
      const result = streamText({
-       model, // createGoogle({ apiKey })("gemini-2.5-flash")
+       model, // createGoogle({ apiKey })("gemini-3.5-flash-lite")
        output: Output.object({ schema: atlasBatchSchema }),
        prompt,
      });
@@ -96,7 +96,7 @@ All library APIs below were verified against **Context7 MCP** and the exact inst
 
 4. **`@ai-sdk/google@4.0.147` (Renamed Factory, BYOK & Provider Options):**
    - `createGoogleGenerativeAI` is a deprecated alias; canonical exports are **`createGoogle`** (used with client `x-gemini-api-key` BYOK header) and default **`google`** (optional server `GOOGLE_GENERATIVE_AI_API_KEY` fallback).
-   - Default model ID: `gemini-2.5-flash`.
+   - Default model ID: `gemini-3.5-flash-lite` (replaces `gemini-2.5-flash`, deprecated on 2026-12-01 and auto-routed to `gemini-3.5-flash-lite`). Use `thinkingConfig: { thinkingLevel: "minimal" }` without legacy `thinkingBudget` or custom sampling overrides.
    - Provider options use `GoogleLanguageModelOptions` inside `providerOptions.google` (`structuredOutputs`, `thinkingConfig`, `safetySettings`, `cachedContent`).
    - Keep Zod v4 output schemas flat (non-recursive arrays of nodes + edges) so Gemini provider-enforced `structuredOutputs: true` succeeds reliably without schema complexity limits.
 
@@ -489,7 +489,7 @@ export function resolveZoomTier(zoom: number, previous?: ZoomTier): ZoomTier {
 - **Scope:** `atlas-synthesis`
 - **Deliverables:**
   - Build hierarchical document chunker (respecting PDF outline / PPTX sections, V1 soft cap of 100 PDF pages / 80 PPTX slides / 25 MB, and optional user-selected page range).
-  - Implement `POST /api/analyze` Route Handler returning NDJSON (`application/x-ndjson`) via `ai@7` (`streamText` + `Output.object` + throttled `partialOutputStream` delta emitter) and `@ai-sdk/google@4` (`createGoogle` with `x-gemini-api-key` BYOK header + optional Zod-capped server fallback, defaulting to `gemini-2.5-flash`), plus pre-computed **Instant Demo** JSON loaded on startup (0 API calls).
+  - Implement `POST /api/analyze` Route Handler returning NDJSON (`application/x-ndjson`) via `ai@7` (`streamText` + `Output.object` + throttled `partialOutputStream` delta emitter) and `@ai-sdk/google@4` (`createGoogle` with `x-gemini-api-key` BYOK header + optional Zod-capped server fallback, defaulting to `gemini-3.5-flash-lite`), plus pre-computed **Instant Demo** JSON loaded on startup (0 API calls).
   - Implement client-side NDJSON stream consumer (`fetch` + `AbortController`) that runs `anchor-aligner.ts` to attach `0..1` `SourceAnchor`s, streams nodes/edges live into Zustand + Dexie, and handles cancellation/retry cleanly.
 - **Exit Gate:** Uploading a 30+ page PDF or 25+ slide PPTX streams structured `root`/`section`/`concept`/`evidence`/`question` nodes with verified `unitIndex` citations; Zod schema & partial-stream unit tests + `npm run build` pass.
 
@@ -537,7 +537,7 @@ export function resolveZoomTier(zoom: number, previous?: ZoomTier): ZoomTier {
 ## 14. Locked Product & Runtime Decisions (Resolved Before Stage 1)
 
 1. **Gemini Model, BYOK & Instant Demo:**
-   - Default model: **`gemini-2.5-flash`**.
+   - Default model: **`gemini-3.5-flash-lite`** (`thinkingLevel: "minimal"`; replaces deprecated `gemini-2.5-flash`).
    - **BYOK is mandatory for public deployment:** users enter their own Gemini API key (stored in browser `localStorage`, sent per-request via `x-gemini-api-key` header; server must **never** log or persist it). Server `GOOGLE_GENERATIVE_AI_API_KEY` is only an optional fallback strictly bounded by Zod payload size limits.
    - **Instant Demo on first load:** MindAtlas opens directly into a pre-computed JSON demo atlas (**0 AI API calls**) so every visitor can immediately test Semantic Zoom and bidirectional Source Anchors without configuring a key.
 2. **Generated Node Language:** Default **`Auto`** (matches source document language), with an explicit UI selector **`Auto / Tiếng Việt / English`**.

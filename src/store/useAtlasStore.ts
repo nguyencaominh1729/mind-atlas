@@ -798,68 +798,98 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     get().synthesisState.abortController?.abort();
 
     const mode: AnalyzeMode = options?.mode ?? "initial";
-    const chunked = chunkDocumentUnits(units, {
-      format: activeDocument.format,
-      outline: activeDocument.outline,
-      unitRange: options?.unitRange,
-    });
-
-    if (chunked.selectedUnits.length === 0) {
-      set({
-        notice: nextNotice(
-          "error",
-          "Không tìm thấy văn bản trích xuất hợp lệ để gửi lên đường ống tổng hợp AI.",
-        ),
-      });
-      return;
-    }
-
-    const focusFlowNode = options?.focusNodeId
-      ? previousGraph?.nodes.find((n) => n.id === options.focusNodeId)
-      : undefined;
-
-    const payload = analyzeRequestSchema.parse({
-      documentId: activeDocument.id,
-      documentTitle: activeDocument.title,
-      format: activeDocument.format,
-      mode,
-      language: atlasLanguage,
-      detectedLanguage: activeDocument.language,
-      unitRange: chunked.appliedUnitRange ?? undefined,
-      outline: activeDocument.outline,
-      units: chunked.selectedUnits,
-      ...(mode === "expand" && focusFlowNode
-        ? {
-            focusNode: {
-              nodeId: focusFlowNode.id,
-              title: focusFlowNode.data.title,
-              summary: focusFlowNode.data.summary,
-              unitRange: focusFlowNode.data.unitRange,
-            },
-          }
-        : {}),
-    });
-
     const abortController = new AbortController();
     const startedAt = Date.now();
     const nextVersion = (previousGraph?.version ?? 0) + 1;
     let receivedAnyPartial = false;
-
-    set({
-      synthesisState: {
-        status: "streaming",
-        mode,
-        startedAt,
-        elapsedMs: 0,
-        nodeCount: 0,
-        edgeCount: 0,
-        groundedAnchorCount: 0,
-        chunkCount: chunked.chunks.length,
-        abortController,
-      },
-    });
+    let chunkCount = 0;
 
     try {
+      const chunked = chunkDocumentUnits(units, {
+        format: activeDocument.format,
+        outline: activeDocument.outline,
+        unitRange: options?.unitRange,
+      });
+
+      if (chunked.selectedUnits.length === 0) {
+        const emptyMessage =
+          "Không tìm thấy văn bản trích xuất hợp lệ để gửi lên đường ống tổng hợp AI.";
+        set({
+          synthesisState: {
+            ...buildIdleSynthesisState(previousGraph),
+            status: "error",
+            mode,
+            errorCode: "INVALID_REQUEST",
+            errorMessage: emptyMessage,
+          },
+          notice: nextNotice("error", emptyMessage),
+        });
+        return;
+      }
+
+      chunkCount = chunked.chunks.length;
+
+      const focusFlowNode = options?.focusNodeId
+        ? previousGraph?.nodes.find((n) => n.id === options.focusNodeId)
+        : undefined;
+
+      const parsedPayload = analyzeRequestSchema.safeParse({
+        documentId: activeDocument.id,
+        documentTitle: activeDocument.title,
+        format: activeDocument.format,
+        mode,
+        language: atlasLanguage,
+        detectedLanguage: activeDocument.language,
+        unitRange: chunked.appliedUnitRange ?? undefined,
+        outline: activeDocument.outline,
+        units: chunked.selectedUnits,
+        ...(mode === "expand" && focusFlowNode
+          ? {
+              focusNode: {
+                nodeId: focusFlowNode.id,
+                title: focusFlowNode.data.title,
+                summary: focusFlowNode.data.summary,
+                unitRange: focusFlowNode.data.unitRange,
+              },
+            }
+          : {}),
+      });
+
+      if (!parsedPayload.success) {
+        const firstIssue = parsedPayload.error.issues[0];
+        const validationMessage =
+          firstIssue?.message ??
+          "Dữ liệu tài liệu đầu vào không hợp lệ để tổng hợp Atlas.";
+        set({
+          synthesisState: {
+            ...buildIdleSynthesisState(previousGraph),
+            status: "error",
+            mode,
+            chunkCount,
+            errorCode: "INVALID_REQUEST",
+            errorMessage: validationMessage,
+          },
+          notice: nextNotice("error", validationMessage),
+        });
+        return;
+      }
+
+      const payload = parsedPayload.data;
+
+      set({
+        synthesisState: {
+          status: "streaming",
+          mode,
+          startedAt,
+          elapsedMs: 0,
+          nodeCount: 0,
+          edgeCount: 0,
+          groundedAnchorCount: 0,
+          chunkCount,
+          abortController,
+        },
+      });
+
       const apiKey = getStoredGeminiApiKey();
 
       const result = await streamAtlasAnalysis({
@@ -929,7 +959,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           nodeCount: finalGraph.nodes.length,
           edgeCount: finalGraph.edges.length,
           groundedAnchorCount: groundedCount,
-          chunkCount: chunked.chunks.length,
+          chunkCount,
           abortController: null,
         },
         notice: nextNotice(
@@ -940,7 +970,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ),
       });
     } catch (error) {
-      if (get().synthesisState.abortController !== abortController) {
+      const currentController = get().synthesisState.abortController;
+      if (currentController && currentController !== abortController) {
         return;
       }
 
@@ -956,7 +987,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             nodeCount: currentGraph?.nodes.length ?? 0,
             edgeCount: currentGraph?.edges.length ?? 0,
             groundedAnchorCount: countGroundedAnchors(currentGraph),
-            chunkCount: chunked.chunks.length,
+            chunkCount,
             abortController: null,
           },
           notice: nextNotice("warning", "Đã dừng luồng tổng hợp Knowledge Atlas."),
@@ -982,7 +1013,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           nodeCount: restoredGraph?.nodes.length ?? 0,
           edgeCount: restoredGraph?.edges.length ?? 0,
           groundedAnchorCount: countGroundedAnchors(restoredGraph),
-          chunkCount: chunked.chunks.length,
+          chunkCount,
           errorCode,
           errorMessage,
           abortController: null,

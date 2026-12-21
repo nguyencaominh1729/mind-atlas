@@ -6,9 +6,34 @@ import {
   unitRangeSchema,
 } from "@/types/atlas";
 
+export const DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash-lite";
+
+const SAFE_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,63}$/i;
+
+/**
+ * Resolves the Gemini model ID, defaulting to `gemini-3.5-flash-lite` with an
+ * optional safe override via `x-gemini-model` header or `GEMINI_MODEL_ID` env.
+ */
+export function resolveGeminiModelId(
+  headerValue?: string | null,
+  envValue?: string | null,
+): string {
+  const fromHeader = headerValue?.trim();
+  if (fromHeader && SAFE_MODEL_ID_PATTERN.test(fromHeader)) {
+    return fromHeader;
+  }
+
+  const fromEnv = envValue?.trim();
+  if (fromEnv && SAFE_MODEL_ID_PATTERN.test(fromEnv)) {
+    return fromEnv;
+  }
+
+  return DEFAULT_GEMINI_MODEL_ID;
+}
+
 /**
  * Hard server/client payload caps for POST /api/analyze (Vercel body safety +
- * abuse protection + fast Gemini 2.5 Flash synthesis latency).
+ * abuse protection + fast Gemini 3.5 Flash-Lite synthesis latency).
  */
 export const ANALYZE_HARD_LIMITS = {
   maxUnitsPerRequest: 100,
@@ -103,13 +128,16 @@ export const analyzeRequestSchema = z
 export type AnalyzeRequest = z.infer<typeof analyzeRequestSchema>;
 
 /**
- * Strictly flat, non-recursive AI structured output schema compatible with
- * Gemini provider-enforced `structuredOutputs: true` (zero recursion, zero tuples).
+ * Strictly flat, non-recursive AI structured output schema tuned for Gemini
+ * 3.5 Flash-Lite `responseJsonSchema` (`structuredOutputs: true`):
+ * - Zero `$ref` recursion, zero tuples (`prefixItems`).
+ * - Omits `minLength` (unsupported in constrained decoding), `maxItems` (avoids
+ *   grammar state explosion), and Zod v4 `.int()` (`maximum: 9007199254740991`).
+ *   Strict bounds/rounding are enforced client-side in `graph-mapper.ts`.
  */
 export const aiSynthesisNodeSchema = z.object({
   id: z
     .string()
-    .min(1)
     .describe("Stable short snake_case ID, e.g. 'root_0', 'sec_1', 'con_1_1', 'ev_1_1', 'q_1'"),
   parentId: z
     .string()
@@ -120,25 +148,19 @@ export const aiSynthesisNodeSchema = z.object({
   ),
   title: z
     .string()
-    .min(1)
     .describe("Concise scannable heading (4-12 words)"),
   summary: z
     .string()
-    .min(1)
     .describe("Dense 1-3 sentence synthesis"),
   keyPoints: z
     .array(z.string())
     .describe("2-4 concise bullet takeaways"),
   unitIndex: z
     .number()
-    .int()
-    .min(1)
-    .describe("Primary 1-based page or slide number grounding this node"),
+    .describe("Primary 1-based page or slide integer number grounding this node"),
   unitEndIndex: z
     .number()
-    .int()
-    .min(1)
-    .describe("Inclusive ending 1-based page or slide number (>= unitIndex)"),
+    .describe("Inclusive ending 1-based page or slide integer number (>= unitIndex)"),
   verbatimQuote: z
     .string()
     .describe(
@@ -151,9 +173,9 @@ export const aiSynthesisNodeSchema = z.object({
 export type AiSynthesisNode = z.infer<typeof aiSynthesisNodeSchema>;
 
 export const aiSynthesisEdgeSchema = z.object({
-  id: z.string().min(1).describe("Stable edge id, e.g. 'e_root_sec1'"),
-  source: z.string().min(1).describe("Source node id"),
-  target: z.string().min(1).describe("Target node id"),
+  id: z.string().describe("Stable edge id, e.g. 'e_root_sec1'"),
+  source: z.string().describe("Source node id"),
+  target: z.string().describe("Target node id"),
   relation: atlasEdgeRelationSchema.describe(
     "Semantic edge relation: hierarchy | supports | contrasts | references",
   ),
@@ -163,8 +185,6 @@ export const aiSynthesisEdgeSchema = z.object({
     .describe("Short 1-3 word relation label for non-hierarchical links, or null"),
   confidence: z
     .number()
-    .min(0)
-    .max(1)
     .describe("Confidence score between 0 and 1"),
 });
 export type AiSynthesisEdge = z.infer<typeof aiSynthesisEdgeSchema>;
@@ -172,15 +192,12 @@ export type AiSynthesisEdge = z.infer<typeof aiSynthesisEdgeSchema>;
 export const atlasSynthesisBatchSchema = z.object({
   documentLanguage: z
     .string()
-    .min(1)
     .describe("ISO-639-1 language tag of generated node prose, e.g. 'vi' or 'en'"),
   nodes: z
     .array(aiSynthesisNodeSchema)
-    .max(ANALYZE_HARD_LIMITS.maxNodesPerBatch)
     .describe("Flat ordered list of knowledge nodes"),
   edges: z
     .array(aiSynthesisEdgeSchema)
-    .max(ANALYZE_HARD_LIMITS.maxEdgesPerBatch)
     .describe("Flat list of directed semantic edges linking node IDs"),
 });
 export type AtlasSynthesisBatch = z.infer<typeof atlasSynthesisBatchSchema>;
@@ -225,6 +242,7 @@ export type PartialAtlasSynthesisBatch = z.infer<
 export const analyzeErrorCodeSchema = z.enum([
   "MISSING_API_KEY",
   "INVALID_API_KEY",
+  "MODEL_NOT_FOUND",
   "RATE_LIMITED",
   "ABORTED",
   "INVALID_REQUEST",
