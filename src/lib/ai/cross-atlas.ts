@@ -1,3 +1,4 @@
+import { cleanExcerptBoundary } from "@/lib/ai/excerpt-quality";
 import {
   ANALYZE_HARD_LIMITS,
   CROSS_ATLAS_MAX_SOURCES,
@@ -858,7 +859,9 @@ export function buildCrossAtlasGraphFromSynthesis(
         title: node.title,
         summary: node.summary,
         keyPoints: node.keyPoints,
-        verbatimExcerpt: node.verbatimQuote || undefined,
+        verbatimExcerpt: node.verbatimQuote
+          ? cleanExcerptBoundary(node.verbatimQuote) || undefined
+          : undefined,
         depth,
         unitRange: node.unitRange,
         anchors: node.anchors,

@@ -1,3 +1,4 @@
+import { classifyAnchorVerification } from "@/lib/ai/verification";
 import { mergeLineRects, normalizeRect } from "@/lib/parsers/geometry";
 import type {
   CharRange,
@@ -458,7 +459,7 @@ export function buildSourceAnchorFromQuote(params: {
   const result = alignQuoteToAnchors(params.unit, params.quote, params.options);
   if (result.rects.length === 0) return null;
 
-  return {
+  const anchor: SourceAnchor = {
     id: params.id,
     documentId: params.documentId,
     unitKind: params.unitKind,
@@ -467,5 +468,11 @@ export function buildSourceAnchorFromQuote(params: {
     quote: params.quote.trim(),
     charRange: result.charRange,
     confidence: result.confidence,
+    matchScore: result.confidence,
+  };
+
+  return {
+    ...anchor,
+    verificationTier: classifyAnchorVerification(anchor),
   };
 }

@@ -1,3 +1,4 @@
+import { cleanExcerptBoundary } from "@/lib/ai/excerpt-quality";
 import type {
   AtlasSynthesisBatch,
   PartialAiSynthesisEdge,
@@ -425,7 +426,9 @@ export function mergeExpandedSubgraph(
         title: draft.title,
         summary: draft.summary,
         keyPoints: draft.keyPoints,
-        verbatimExcerpt: draft.verbatimQuote || undefined,
+        verbatimExcerpt: draft.verbatimQuote
+          ? cleanExcerptBoundary(draft.verbatimQuote) || undefined
+          : undefined,
         depth: focusNode.data.depth + 1,
         unitRange: draft.unitRange,
         anchors,

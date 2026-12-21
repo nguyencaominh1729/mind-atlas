@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AtlasNode } from "@/components/canvas/AtlasNode";
 import { SemanticEdge } from "@/components/canvas/SemanticEdge";
 import { ZoomHud } from "@/components/canvas/ZoomHud";
+import { EdgeEvidencePanel } from "@/components/studio/EdgeEvidencePanel";
 import { estimateNodeDimensions } from "@/lib/layout/elk-layout";
 import { ZOOM_TIER_TARGET_ZOOM } from "@/lib/layout/semantic-zoom";
 import {
@@ -721,6 +722,11 @@ function KnowledgeCanvasInner() {
           />
         ) : null}
       </ReactFlow>
+
+      {/* Floating Cross-Atlas 2-Way Evidence Comparison Card (shown when a Cross-Atlas semantic edge is selected) */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex justify-center">
+        <EdgeEvidencePanel />
+      </div>
 
       {/* Top-right compact telemetry strip (pinned indicator + node count) */}
       <div className="pointer-events-none absolute top-3 right-3 z-20 flex items-center gap-1.5">

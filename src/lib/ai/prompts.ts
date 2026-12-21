@@ -36,10 +36,15 @@ function buildCrossAnalyzePrompts(request: AnalyzeRequest): BuiltAnalyzePrompts 
     "- Organize sections around shared themes across documents (not isolated silos), and ensure EVERY provided source document has balanced `concept` and `evidence` coverage.",
     "- Every non-root node must set `parentId` to an existing parent node ID and be connected via a `hierarchy` edge.",
     "- MANDATORY CROSS-DOCUMENT EDGES: Actively create non-hierarchical edges connecting nodes from DIFFERENT documents (`sourceDocKey` A -> `sourceDocKey` B):",
-    "  * Use `supports` when two documents corroborate or reinforce the same claim, finding, or metric (add a short 1–3 word `label`, e.g., 'củng cố', 'đồng thuận', 'corroborates').",
-    "  * Use `contrasts` when two documents contain conflicting metrics, opposing conclusions, tension, or different focus/methodology (add a short 1–3 word `label`, e.g., 'mâu thuẫn', 'khác trọng tâm', 'contrasts').",
+    "  * Use `supports` when two documents corroborate or reinforce the same claim, finding, or metric (add a short 1–3 word `label`, e.g., 'đồng thuận', 'bổ sung', 'củng cố').",
+    "  * Use `contrasts` ONLY when BOTH source documents contain concrete textual evidence showing conflicting metrics, opposing conclusions, tension, or different methodology (add a short 1–3 word `label`, e.g., 'mâu thuẫn', 'khác trọng tâm'). Never emit an unsupported `contrasts` claim.",
     "  * Use `references` when one document defines, extends, or contextualizes a concept introduced in another document.",
-    "- Keep titles scannable (4–12 words), summaries dense (1–3 sentences), and keyPoints concrete (2–4 items).",
+    "EDITORIAL QUALITY & ANTI-TRUNCATION RULES:",
+    "- Keep titles concise, scannable, and punchy (4–10 words) with no trailing punctuation or filler phrases.",
+    "- Write `summary` (1–3 sentences) and `keyPoints` (2–4 items) in complete, natural, grammatically sound sentences in the target language.",
+    "- Clearly separate `summary` (your synthesis/paraphrase) from `verbatimQuote` (exact unmodified substring from the source unit in its original language).",
+    "- NEVER truncate `verbatimQuote` mid-word, mid-clause, or ending with dangling punctuation (`—`, `–`, `:`, `,`, `;`, `(`); pick a complete sentence or self-contained clause.",
+    "- NEVER emit duplicate or near-duplicate nodes covering the same claim or heading; consolidate overlapping ideas into one distinct node.",
   ].join("\n");
 
   const indexLines = sources.map((src) => {
@@ -118,7 +123,11 @@ export function buildAnalyzePrompts(request: AnalyzeRequest): BuiltAnalyzePrompt
     "- Use stable snake_case IDs (`root_0`, `sec_1`, `con_1_1`, `ev_1_1`, `q_1`).",
     "- Every non-root node must set `parentId` to an existing parent node ID and be connected via a `hierarchy` edge.",
     "- Include cross-links (`supports`, `contrasts`, `references`) between concepts and evidence where meaningful.",
-    "- Keep titles scannable (4–12 words), summaries dense (1–3 sentences), and keyPoints concrete (2–4 items).",
+    "- Keep titles concise, scannable, and punchy (4–10 words) with no trailing punctuation or filler phrases.",
+    "- Write `summary` (1–3 sentences) and `keyPoints` (2–4 items) as complete, natural, grammatically sound sentences in the target language.",
+    "- Clearly distinguish `summary` (your synthesis/paraphrase) from `verbatimQuote` (exact, unmodified substring copied verbatim from `[UNIT ...]` in its original language).",
+    "- NEVER cut `verbatimQuote` mid-word, mid-clause, or end it with dangling punctuation (`—`, `–`, `:`, `,`, `;`, `(`); always select a complete sentence or self-contained clause.",
+    "- NEVER generate duplicate or near-duplicate nodes that repeat the same point or heading; keep every node distinct and non-overlapping.",
     "- Include all 5 semantic kinds when supported by the source: 1 `root`, 2–5 `section`, 3–8 `concept`, 3–8 `evidence` (concrete quotes/metrics), and 1–3 `question` (sharp analytical or methodological questions).",
   ].join("\n");
 
@@ -144,7 +153,7 @@ export function buildAnalyzePrompts(request: AnalyzeRequest): BuiltAnalyzePrompt
       ? [
           `MODE: DEEP DRILLDOWN EXPANSION for focus node "${request.focusNode.title}" (id: ${request.focusNode.nodeId}, ${unitLabel}s ${request.focusNode.unitRange[0]}–${request.focusNode.unitRange[1]}).`,
           `Existing focus summary: ${request.focusNode.summary}`,
-          "Generate 4–8 deeper child `concept`, `evidence`, and `question` nodes rooted under this focus node's ID, citing exact verbatim quotes from the provided units.",
+          "Generate 4–8 deeper, non-duplicate child `concept`, `evidence`, and `question` nodes rooted under this focus node's ID. Keep titles concise, write complete natural sentences in `summary`/`keyPoints`, and cite exact, non-truncated `verbatimQuote` substrings (never ending in `—`, `:`, `,`, or cut mid-word) from the provided units.",
         ].join("\n")
       : `MODE: INITIAL FULL-DOCUMENT ATLAS SYNTHESIS for "${request.documentTitle}" (${request.format.toUpperCase()}, ${request.units.length} ${unitLabel}s).`;
 

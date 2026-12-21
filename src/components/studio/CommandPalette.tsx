@@ -2,6 +2,7 @@
 
 import {
   BookMarked,
+  ClipboardCheck,
   Compass,
   Crosshair,
   Download,
@@ -29,6 +30,7 @@ import {
   Redo2,
   ScanText,
   Search,
+  ShieldCheck,
   Sun,
   Trash2,
   Undo2,
@@ -70,9 +72,11 @@ type PaletteAction =
   | { type: "delete-node"; nodeId: string }
   | { type: "toggle-reader" }
   | { type: "toggle-theme" }
+  | { type: "toggle-review" }
   | { type: "onboarding" }
   | { type: "tab"; tab: "canvas" | "outline" | "bench" }
   | { type: "byok" }
+  | { type: "privacy" }
   | { type: "cross-atlas" }
   | { type: "export-json" }
   | { type: "export-md" }
@@ -115,6 +119,8 @@ interface PaletteItem {
     | "outline"
     | "bench"
     | "key"
+    | "privacy"
+    | "review"
     | "cross-atlas"
     | "json"
     | "md"
@@ -177,6 +183,7 @@ export function CommandPalette({
   const canUndo = useAtlasStore((s) => s.graphHistory.past.length > 0);
   const canRedo = useAtlasStore((s) => s.graphHistory.future.length > 0);
   const theme = useAtlasStore((s) => s.theme);
+  const reviewMode = useAtlasStore((s) => s.reviewMode);
 
   const focusNodeInCanvas = useAtlasStore((s) => s.focusNodeInCanvas);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
@@ -198,6 +205,7 @@ export function CommandPalette({
   const setCrossAtlasModalOpen = useAtlasStore((s) => s.setCrossAtlasModalOpen);
   const setOnboardingModalOpen = useAtlasStore((s) => s.setOnboardingModalOpen);
   const toggleTheme = useAtlasStore((s) => s.toggleTheme);
+  const toggleReviewMode = useAtlasStore((s) => s.toggleReviewMode);
   const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
   const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
   const exportWorkspacePng = useAtlasStore((s) => s.exportWorkspacePng);
@@ -610,13 +618,35 @@ export function CommandPalette({
         action: { type: "tab", tab: "bench" },
       },
       {
+        id: "cmd:toggle-review-mode",
+        group: "actions",
+        title: reviewMode
+          ? "Tắt Chế độ kiểm duyệt"
+          : "Bật Chế độ kiểm duyệt bản đồ",
+        subtitle:
+          "Đánh dấu nhanh Chính xác / Cần sửa / Thiếu căn cứ / Trùng lặp và lọc nút chưa duyệt",
+        keywords: "kiem duyet review mode duyet xac minh verify check",
+        icon: "review",
+        disabled: !hasGraphNodes,
+        action: { type: "toggle-review" },
+      },
+      {
         id: "cmd:byok-settings",
         group: "actions",
         title: "Mở cài đặt BYOK API Key",
-        subtitle: "Quản lý Gemini API Key trong localStorage trình duyệt",
-        keywords: "byok api key settings cai dat khoa gemini",
+        subtitle: "Quản lý Gemini API Key trong localStorage hoặc sessionStorage trình duyệt",
+        keywords: "byok api key settings cai dat khoa gemini sessionstorage localstorage",
         icon: "key",
         action: { type: "byok" },
+      },
+      {
+        id: "cmd:privacy-settings",
+        group: "actions",
+        title: "Dữ liệu & Quyền riêng tư",
+        subtitle: "Xem bảng luồng dữ liệu cục bộ, nơi lưu khóa API và nút xóa khóa ngay",
+        keywords: "quyen rieng tu bao mat du lieu privacy security indexeddb localstorage sessionstorage",
+        icon: "privacy",
+        action: { type: "privacy" },
       },
       {
         id: "cmd:export-json",
@@ -714,6 +744,7 @@ export function CommandPalette({
     canUndo,
     canRedo,
     theme,
+    reviewMode,
   ]);
 
   const executeItem = useCallback(
@@ -784,6 +815,9 @@ export function CommandPalette({
         case "toggle-theme":
           toggleTheme();
           break;
+        case "toggle-review":
+          toggleReviewMode();
+          break;
         case "onboarding":
           setOnboardingModalOpen(true);
           break;
@@ -791,7 +825,10 @@ export function CommandPalette({
           setRightPaneTab(action.tab);
           break;
         case "byok":
-          setByokModalOpen(true);
+          setByokModalOpen(true, "api-key");
+          break;
+        case "privacy":
+          setByokModalOpen(true, "privacy");
           break;
         case "cross-atlas":
           setCrossAtlasModalOpen(true);
@@ -841,6 +878,7 @@ export function CommandPalette({
       setRightPaneTab,
       onToggleReader,
       toggleTheme,
+      toggleReviewMode,
       setOnboardingModalOpen,
       setByokModalOpen,
       setCrossAtlasModalOpen,
@@ -992,6 +1030,10 @@ export function CommandPalette({
         return <Crosshair className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
       case "key":
         return <KeyRound className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "privacy":
+        return <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-status-success" strokeWidth={1.6} aria-hidden="true" />;
+      case "review":
+        return <ClipboardCheck className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.6} aria-hidden="true" />;
       case "json":
         return <FileJson className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />;
       case "png":

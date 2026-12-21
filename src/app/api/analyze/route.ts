@@ -55,7 +55,7 @@ export async function POST(request: Request): Promise<Response> {
         code: "MISSING_API_KEY",
         status: 401,
         message:
-          "Chưa có Gemini API Key (BYOK). Hãy mở Cài đặt API Key ở thanh công cụ phía trên để nhập khóa của bạn (khóa chỉ lưu tại localStorage trình duyệt).",
+          "Chưa có Gemini API Key (BYOK). Hãy mở Cài đặt API Key ở thanh công cụ phía trên để nhập khóa của bạn (khóa chỉ lưu cục bộ tại localStorage hoặc sessionStorage trình duyệt).",
       }),
       { status: 401, headers: ERROR_JSON_HEADERS },
     );

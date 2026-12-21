@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   GitCompareArrows,
   HelpCircle,
+  ShieldCheck,
   Sparkles,
   Upload,
   X,
@@ -107,6 +108,7 @@ export function OnboardingBanner() {
 export function OnboardingGuide() {
   const open = useAtlasStore((s) => s.onboardingModalOpen);
   const setOnboardingModalOpen = useAtlasStore((s) => s.setOnboardingModalOpen);
+  const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
   const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -255,6 +257,19 @@ export function OnboardingGuide() {
             </kbd>{" "}
             hoàn tác
           </span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            data-testid="onboarding-privacy-btn"
+            onClick={() => {
+              dialogRef.current?.close();
+              setByokModalOpen(true, "privacy");
+            }}
+            className="inline-flex items-center gap-1 font-sans text-[12px] font-medium text-text-secondary underline-offset-4 transition-colors hover:text-accent-amber-text hover:underline"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-status-success" strokeWidth={1.6} aria-hidden="true" />
+            Quyền riêng tư
+          </button>
         </div>
 
         <div className="flex items-center gap-2">

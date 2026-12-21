@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  ClipboardCheck,
   Crosshair,
   KeyRound,
   Layers,
@@ -17,6 +18,7 @@ import {
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -32,7 +34,8 @@ import { KnowledgeCanvas } from "@/components/canvas/KnowledgeCanvas";
 import { SourceReaderPane } from "@/components/reader/SourceReaderPane";
 import { AnchorTestBenchPanel } from "@/components/studio/AnchorTestBenchPanel";
 import { SynthesisInspector } from "@/components/studio/SynthesisInspector";
-import { useAtlasStore } from "@/store/useAtlasStore";
+import { summarizeGraphReviewStatus } from "@/lib/ai/verification";
+import { useAtlasStore, type ReviewFilter } from "@/store/useAtlasStore";
 
 interface SplitWorkspaceProps {
   readerPanelRef: RefObject<PanelImperativeHandle | null>;
@@ -70,8 +73,15 @@ function AtlasWorkbenchPane() {
   const graph = useAtlasStore((s) => s.graph);
   const rightPaneTab = useAtlasStore((s) => s.rightPaneTab);
   const synthesisState = useAtlasStore((s) => s.synthesisState);
+  const reviewMode = useAtlasStore((s) => s.reviewMode);
+  const reviewFilter = useAtlasStore((s) => s.reviewFilter);
+  const duplicateWarningsByNodeId = useAtlasStore(
+    (s) => s.duplicateWarningsByNodeId,
+  );
 
   const setRightPaneTab = useAtlasStore((s) => s.setRightPaneTab);
+  const toggleReviewMode = useAtlasStore((s) => s.toggleReviewMode);
+  const setReviewFilter = useAtlasStore((s) => s.setReviewFilter);
   const generateAtlas = useAtlasStore((s) => s.generateAtlas);
   const stopSynthesis = useAtlasStore((s) => s.stopSynthesis);
   const clearSynthesisError = useAtlasStore((s) => s.clearSynthesisError);
@@ -87,6 +97,35 @@ function AtlasWorkbenchPane() {
 
   const isStreaming = synthesisState.status === "streaming";
   const hasNodes = (graph?.nodes.length ?? 0) > 0;
+
+  const reviewStats = useMemo(() => {
+    const nodes = graph?.nodes ?? [];
+    const base = summarizeGraphReviewStatus(nodes);
+    const potentialDuplicates = Object.keys(duplicateWarningsByNodeId).length;
+    return {
+      ...base,
+      potentialDuplicates,
+    };
+  }, [graph, duplicateWarningsByNodeId]);
+
+  const needsAttentionCount = useMemo(() => {
+    const nodes = graph?.nodes ?? [];
+    let count = 0;
+    for (const node of nodes) {
+      const st = node.data.reviewStatus ?? "unreviewed";
+      const hasDupWarn =
+        Boolean(duplicateWarningsByNodeId[node.id]) && st !== "verified";
+      if (
+        st === "needs_edit" ||
+        st === "unsupported" ||
+        st === "duplicate" ||
+        hasDupWarn
+      ) {
+        count++;
+      }
+    }
+    return count;
+  }, [graph, duplicateWarningsByNodeId]);
 
   useEffect(() => {
     if (!isStreaming || !synthesisState.startedAt) return;
@@ -189,8 +228,33 @@ function AtlasWorkbenchPane() {
           </button>
         </div>
 
-        {/* Live Synthesis Controls */}
+        {/* Live Synthesis & Review Mode Controls */}
         <div className="flex items-center gap-2 py-1.5">
+          {hasNodes && !isStreaming ? (
+            <button
+              type="button"
+              data-testid="review-mode-toggle"
+              aria-pressed={reviewMode}
+              onClick={toggleReviewMode}
+              title={
+                reviewMode
+                  ? "Đang bật Chế độ kiểm duyệt — bấm để tắt"
+                  : "Bật Chế độ kiểm duyệt để đánh dấu nhanh độ chính xác từng thẻ"
+              }
+              className={`inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium transition-colors ${
+                reviewMode
+                  ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
+                  : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
+              }`}
+            >
+              <ClipboardCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+              <span>Kiểm duyệt</span>
+              <span className="rounded-[4px] bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums text-text-primary">
+                {reviewStats.verified}/{reviewStats.total}
+              </span>
+            </button>
+          ) : null}
+
           {isStreaming ? (
             <>
               <div
@@ -246,6 +310,79 @@ function AtlasWorkbenchPane() {
           )}
         </div>
       </div>
+
+      {/* Review Mode Strip (shown on both Bản đồ & Dàn ý when Chế độ kiểm duyệt is active) */}
+      {reviewMode && hasNodes ? (
+        <div
+          data-testid="review-mode-bar"
+          role="region"
+          aria-label="Thanh trạng thái Chế độ kiểm duyệt"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-accent bg-surface-overlay px-3.5 py-2"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-[12px]">
+            <span
+              data-testid="review-progress-counter"
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-status-success/50 bg-status-success/10 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-status-success"
+            >
+              Đã kiểm chứng: {reviewStats.verified} / {reviewStats.total} nút
+            </span>
+            {reviewStats.needsEdit > 0 ? (
+              <span className="font-mono text-[10.5px] tabular-nums text-accent-amber-text">
+                · {reviewStats.needsEdit} cần sửa
+              </span>
+            ) : null}
+            {reviewStats.unsupported > 0 ? (
+              <span className="font-mono text-[10.5px] tabular-nums text-status-danger">
+                · {reviewStats.unsupported} thiếu căn cứ
+              </span>
+            ) : null}
+            {reviewStats.duplicate > 0 ? (
+              <span className="font-mono text-[10.5px] tabular-nums text-accent-terracotta">
+                · {reviewStats.duplicate} trùng lặp
+              </span>
+            ) : null}
+            {reviewStats.potentialDuplicates > 0 ? (
+              <span className="font-mono text-[10.5px] tabular-nums text-accent-terracotta">
+                · {reviewStats.potentialDuplicates} trùng lặp tiềm năng
+              </span>
+            ) : null}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Lọc nhanh nút kiểm duyệt"
+            className="flex flex-wrap items-center gap-1"
+          >
+            {(
+              [
+                ["all", "Tất cả", reviewStats.total],
+                ["unreviewed", "Chưa duyệt", reviewStats.unreviewed],
+                ["needs_attention", "Cần xem lại", needsAttentionCount],
+                ["verified", "Chính xác", reviewStats.verified],
+              ] as ReadonlyArray<readonly [ReviewFilter, string, number]>
+            ).map(([filterKey, label, count]) => {
+              const active = reviewFilter === filterKey;
+              return (
+                <button
+                  key={filterKey}
+                  type="button"
+                  data-testid={`review-filter-${filterKey}`}
+                  aria-pressed={active}
+                  onClick={() => setReviewFilter(filterKey)}
+                  className={`inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium tabular-nums transition-colors ${
+                    active
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
+                      : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span className="font-mono text-[10px] opacity-80">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* Inline synthesis error strip visible on Bản đồ tab */}
       {rightPaneTab === "canvas" &&

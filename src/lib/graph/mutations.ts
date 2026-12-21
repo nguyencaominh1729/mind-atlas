@@ -1,3 +1,4 @@
+import { classifyAnchorVerification } from "@/lib/ai/verification";
 import { buildSourceAnchorFromQuote } from "@/lib/parsers/anchor-aligner";
 import { mergeLineRects, normalizeRect } from "@/lib/parsers/geometry";
 import type {
@@ -8,6 +9,7 @@ import type {
   AtlasGraphRecord,
   AtlasNodeKind,
   DocumentUnit,
+  NodeReviewStatus,
   NormalizedRect,
   SourceAnchor,
   SourceUnitKind,
@@ -31,6 +33,7 @@ export interface AtlasNodeEditPatch {
   keyPoints?: string[];
   tags?: string[];
   verbatimExcerpt?: string;
+  reviewStatus?: NodeReviewStatus;
 }
 
 export interface CreateAtlasNodeInput {
@@ -47,6 +50,7 @@ export interface CreateAtlasNodeInput {
   unitRange?: [number, number];
   position?: { x: number; y: number };
   pinnedPosition?: boolean;
+  reviewStatus?: NodeReviewStatus;
 }
 
 export interface ConnectAtlasNodesInput {
@@ -404,6 +408,9 @@ export function updateAtlasNode(
       summary: nextSummary,
       keyPoints: nextKeyPoints,
       tags: nextTags,
+      ...(patch.reviewStatus !== undefined
+        ? { reviewStatus: patch.reviewStatus }
+        : {}),
       ...(nextVerbatim !== undefined
         ? { verbatimExcerpt: nextVerbatim }
         : { verbatimExcerpt: undefined }),
@@ -421,6 +428,39 @@ export function updateAtlasNode(
     graph: {
       ...graph,
       nodes: nextNodes,
+      updatedAt: now,
+    },
+  };
+}
+
+/**
+ * Updates a single node's `reviewStatus` immutably (used by v2.2 Review Mode).
+ */
+export function updateAtlasNodeReviewStatus(
+  graph: AtlasGraphRecord,
+  nodeId: string,
+  reviewStatus: NodeReviewStatus,
+  now = Date.now(),
+): NodeUpdateResult {
+  const target = graph.nodes.find((n) => n.id === nodeId);
+  if (!target) {
+    return { ok: false, error: "Không tìm thấy nút cần cập nhật trạng thái kiểm duyệt." };
+  }
+
+  const updatedNode: AtlasFlowNode = {
+    ...target,
+    data: {
+      ...target.data,
+      reviewStatus,
+    },
+  };
+
+  return {
+    ok: true,
+    node: updatedNode,
+    graph: {
+      ...graph,
+      nodes: graph.nodes.map((n) => (n.id === nodeId ? updatedNode : n)),
       updatedAt: now,
     },
   };
@@ -493,6 +533,7 @@ export function addAtlasNode(
       descendantCount: 0,
       status: "ready",
       pinnedPosition: input.pinnedPosition ?? true,
+      ...(input.reviewStatus ? { reviewStatus: input.reviewStatus } : {}),
     },
   };
 
@@ -826,7 +867,7 @@ export function createNodeFromSourceSelection(
       .filter((r) => r.w > 0.002 && r.h > 0.002);
     const merged = mergeLineRects(normalized);
     if (merged.length > 0) {
-      anchor = {
+      const fallbackAnchor: SourceAnchor = {
         id: anchorId,
         documentId: input.documentId,
         ...(input.documentTitle ? { documentTitle: input.documentTitle } : {}),
@@ -835,6 +876,11 @@ export function createNodeFromSourceSelection(
         rects: merged,
         quote: cleanedText,
         confidence: 0.85,
+        matchScore: 0.85,
+      };
+      anchor = {
+        ...fallbackAnchor,
+        verificationTier: classifyAnchorVerification(fallbackAnchor),
       };
     }
   }
@@ -863,6 +909,7 @@ export function createNodeFromSourceSelection(
       unitRange: [input.unit.unitIndex, input.unit.unitIndex],
       position: input.position,
       pinnedPosition: true,
+      reviewStatus: "verified",
     },
     input.now ?? Date.now(),
   );

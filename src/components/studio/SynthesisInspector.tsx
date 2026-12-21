@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BookMarked,
+  BookOpen,
   CheckCircle2,
+  ClipboardCheck,
   Crosshair,
   Database,
   GitBranch,
@@ -22,14 +24,23 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnchorTestBenchPanel } from "@/components/studio/AnchorTestBenchPanel";
+import { EdgeEvidencePanel } from "@/components/studio/EdgeEvidencePanel";
 import { getCrossDocumentAccent } from "@/lib/ai/cross-atlas";
-import { useAtlasStore } from "@/store/useAtlasStore";
+import { cleanExcerptBoundary } from "@/lib/ai/excerpt-quality";
+import {
+  getNodeVerificationSummary,
+  REVIEW_ACTION_STATUSES,
+  REVIEW_STATUS_META,
+  summarizeGraphReviewStatus,
+} from "@/lib/ai/verification";
+import { useAtlasStore, type ReviewFilter } from "@/store/useAtlasStore";
 import type {
   AtlasEdgeRelation,
   AtlasFlowEdge,
   AtlasFlowNode,
   AtlasNodeKind,
   DocumentFormat,
+  NodeReviewStatus,
 } from "@/types/atlas";
 
 type InspectorTab = "synthesis" | "bench";
@@ -198,6 +209,11 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
   const atlasLanguage = useAtlasStore((s) => s.atlasLanguage);
   const hasByokKey = useAtlasStore((s) => s.hasByokKey);
   const freeTrialQuota = useAtlasStore((s) => s.freeTrialQuota);
+  const reviewMode = useAtlasStore((s) => s.reviewMode);
+  const reviewFilter = useAtlasStore((s) => s.reviewFilter);
+  const duplicateWarningsByNodeId = useAtlasStore(
+    (s) => s.duplicateWarningsByNodeId,
+  );
 
   const generateAtlas = useAtlasStore((s) => s.generateAtlas);
   const expandNode = useAtlasStore((s) => s.expandNode);
@@ -207,6 +223,10 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
   const focusAnchor = useAtlasStore((s) => s.focusAnchor);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
   const selectNode = useAtlasStore((s) => s.selectNode);
+  const selectEdge = useAtlasStore((s) => s.selectEdge);
+  const setNodeReviewStatus = useAtlasStore((s) => s.setNodeReviewStatus);
+  const toggleReviewMode = useAtlasStore((s) => s.toggleReviewMode);
+  const setReviewFilter = useAtlasStore((s) => s.setReviewFilter);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
   const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
 
@@ -255,10 +275,39 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
     return counts;
   }, [orderedItems]);
 
+  const reviewStats = useMemo(() => {
+    const nodes = graph?.nodes ?? [];
+    const base = summarizeGraphReviewStatus(nodes);
+    return {
+      ...base,
+      potentialDuplicates: Object.keys(duplicateWarningsByNodeId).length,
+    };
+  }, [graph, duplicateWarningsByNodeId]);
+
   const visibleItems = useMemo(() => {
-    if (kindFilter === "all") return orderedItems;
-    return orderedItems.filter((item) => item.node.data.kind === kindFilter);
-  }, [orderedItems, kindFilter]);
+    return orderedItems.filter((item) => {
+      if (kindFilter !== "all" && item.node.data.kind !== kindFilter) {
+        return false;
+      }
+      if (reviewFilter !== "all") {
+        const st = item.node.data.reviewStatus ?? "unreviewed";
+        const hasDupWarn =
+          Boolean(duplicateWarningsByNodeId[item.node.id]) && st !== "verified";
+        if (reviewFilter === "unreviewed" && st !== "unreviewed") return false;
+        if (reviewFilter === "verified" && st !== "verified") return false;
+        if (
+          reviewFilter === "needs_attention" &&
+          st !== "needs_edit" &&
+          st !== "unsupported" &&
+          st !== "duplicate" &&
+          !hasDupWarn
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [orderedItems, kindFilter, reviewFilter, duplicateWarningsByNodeId]);
 
   const semanticLinksBySource = useMemo(() => {
     const map = new Map<string, AtlasFlowEdge[]>();
@@ -481,6 +530,17 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                   <span className="text-accent-amber-text">
                     {groundedTotal} TRÍCH DẪN
                   </span>
+                  {hasNodes ? (
+                    <>
+                      <span>·</span>
+                      <span
+                        data-testid="inspector-review-counter"
+                        className="text-status-success"
+                      >
+                        ĐÃ KIỂM CHỨNG: {reviewStats.verified} / {reviewStats.total} NÚT
+                      </span>
+                    </>
+                  ) : null}
                   <span>·</span>
                   <span>NGÔN NGỮ {languageBadge}</span>
                   {displayedElapsedMs > 0 ? (
@@ -505,37 +565,77 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                 ) : null}
               </div>
 
-              {/* Kind Filter Strip */}
+              {/* Kind Filter Strip & Quick Review Filters */}
               {hasNodes ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      ["all", "Tất cả", orderedItems.length],
-                      ["root", "Tài liệu", kindCounts.root],
-                      ["section", "Phần", kindCounts.section],
-                      ["concept", "Khái niệm", kindCounts.concept],
-                      ["evidence", "Bằng chứng", kindCounts.evidence],
-                      ["question", "Câu hỏi", kindCounts.question],
-                    ] as const
-                  ).map(([key, label, count]) => {
-                    const selected = kindFilter === key;
-                    return (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        ["all", "Tất cả", orderedItems.length],
+                        ["root", "Tài liệu", kindCounts.root],
+                        ["section", "Phần", kindCounts.section],
+                        ["concept", "Khái niệm", kindCounts.concept],
+                        ["evidence", "Bằng chứng", kindCounts.evidence],
+                        ["question", "Câu hỏi", kindCounts.question],
+                      ] as const
+                    ).map(([key, label, count]) => {
+                      const selected = kindFilter === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setKindFilter(key)}
+                          className={`inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 text-[11.5px] font-medium tabular-nums transition-colors ${
+                            selected
+                              ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
+                              : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <span className="opacity-75">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {!reviewMode ? (
+                    <div className="flex flex-wrap items-center gap-1">
                       <button
-                        key={key}
                         type="button"
-                        aria-pressed={selected}
-                        onClick={() => setKindFilter(key)}
-                        className={`inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 text-[11.5px] font-medium tabular-nums transition-colors ${
-                          selected
-                            ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
-                            : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
-                        }`}
+                        onClick={toggleReviewMode}
+                        className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-border-default bg-surface-elevated px-2 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-accent hover:text-accent-amber-text"
                       >
-                        <span>{label}</span>
-                        <span className="opacity-75">{count}</span>
+                        <ClipboardCheck className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
+                        Chế độ kiểm duyệt
                       </button>
-                    );
-                  })}
+                      {(
+                        [
+                          ["all", "Mọi trạng thái"],
+                          ["unreviewed", "Chưa duyệt"],
+                          ["needs_attention", "Cần xem lại"],
+                          ["verified", "Chính xác"],
+                        ] as ReadonlyArray<readonly [ReviewFilter, string]>
+                      ).map(([fKey, fLabel]) => {
+                        const isActive = reviewFilter === fKey;
+                        return (
+                          <button
+                            key={fKey}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => setReviewFilter(fKey)}
+                            className={`inline-flex h-6 items-center rounded-[4px] border px-2 text-[11px] font-medium transition-colors ${
+                              isActive
+                                ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
+                                : "border-border-hairline bg-surface-base text-text-tertiary hover:border-border-default hover:text-text-primary"
+                            }`}
+                          >
+                            {fLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -706,6 +806,9 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
               </div>
             ) : (
               <div className="mx-auto max-w-3xl space-y-3 pb-8">
+                {/* Inline Cross-Atlas 2-Way Evidence Comparison when a semantic edge is selected */}
+                <EdgeEvidencePanel embedded />
+
                 {/* Streaming skeleton header when first chunk is still in flight */}
                 {isStreaming && visibleItems.length === 0 ? (
                   <div className="studio-streaming-card rounded-[8px] border border-status-streaming bg-surface-elevated p-4">
@@ -725,6 +828,28 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                   const isSelected = selectedNodeId === node.id;
                   const isNodeStreaming = data.status === "streaming";
                   const semanticEdges = semanticLinksBySource.get(node.id) ?? [];
+                  const verification = getNodeVerificationSummary(data);
+                  const matchPercent =
+                    verification.matchScore !== null
+                      ? Math.round(verification.matchScore * 100)
+                      : null;
+                  const reviewStatus: NodeReviewStatus =
+                    data.reviewStatus ?? "unreviewed";
+                  const reviewMeta = REVIEW_STATUS_META[reviewStatus];
+                  const dupWarn = duplicateWarningsByNodeId[node.id];
+                  const showDupWarn =
+                    Boolean(dupWarn) && reviewStatus !== "verified";
+                  const rawExcerpt =
+                    data.verbatimExcerpt ||
+                    verification.primaryAnchor?.quote ||
+                    "";
+                  const cleanedExcerpt = rawExcerpt
+                    ? cleanExcerptBoundary(rawExcerpt, 280)
+                    : "";
+                  const unitRangeChip = formatUnitRangeChip(
+                    format,
+                    data.unitRange,
+                  );
 
                   // Kind-specific visual signature locked in docs/DESIGN.md §2.5
                   const kindFrameClass =
@@ -928,25 +1053,147 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                         </ul>
                       ) : null}
 
-                      {/* Verbatim Excerpt in Newsreader italic with 2px left rule */}
-                      {data.verbatimExcerpt ? (
-                        <blockquote
-                          className={`mt-3 border-l-2 pl-3 font-editorial text-[13.5px] italic leading-[1.6] text-text-secondary ${
-                            data.kind === "evidence"
-                              ? "border-accent-sage"
-                              : "border-accent-amber/60"
-                          }`}
-                        >
-                          <span className="inline-flex items-start gap-1.5">
-                            <Quote
-                              className="mt-1 h-3 w-3 shrink-0 text-text-tertiary"
-                              strokeWidth={1.5}
-                              aria-hidden="true"
-                            />
-                            <span>“{data.verbatimExcerpt}”</span>
+                      {/* Dedicated Bằng chứng nguồn block (Verification Tier + Excerpt + Mở đoạn gốc) */}
+                      <div
+                        data-testid="inspector-source-evidence"
+                        className="mt-3 rounded-[6px] border border-border-hairline bg-surface-base/90 p-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.07em] text-text-tertiary">
+                              Bằng chứng nguồn
+                            </span>
+                            <span
+                              data-testid="inspector-verification-badge"
+                              title={verification.meta.description}
+                              className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium ${verification.meta.badgeClass}`}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${verification.meta.dotClass}`}
+                                aria-hidden="true"
+                              />
+                              <span>{verification.displayLabel}</span>
+                              {matchPercent !== null ? (
+                                <span className="tabular-nums opacity-85">
+                                  {matchPercent}%
+                                </span>
+                              ) : null}
+                            </span>
+
+                            {verification.isWideRange ? (
+                              <span className="inline-flex items-center rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium text-text-secondary">
+                                Cấp trang / Phạm vi · {unitRangeChip}
+                              </span>
+                            ) : null}
+
+                            {showDupWarn ? (
+                              <span
+                                data-testid="inspector-duplicate-warning"
+                                title={`Trùng lặp tiềm năng với: ${dupWarn?.matchedTitles.join(", ")}`}
+                                className="inline-flex items-center gap-1 rounded-[4px] border border-accent-terracotta/55 bg-accent-terracotta/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-terracotta"
+                              >
+                                <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                                Trùng lặp tiềm năng
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <button
+                            type="button"
+                            data-testid="inspector-open-source-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectNode(node.id);
+                              if (verification.primaryAnchor) {
+                                focusAnchor(verification.primaryAnchor);
+                              } else {
+                                jumpToUnit(data.unitRange[0]);
+                              }
+                            }}
+                            className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-2 font-mono text-[10.5px] font-medium text-accent-amber-text transition-colors hover:bg-accent-amber hover:text-text-on-accent"
+                          >
+                            {verification.primaryAnchor ? (
+                              <Crosshair className="h-3 w-3 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                            ) : (
+                              <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                            )}
+                            <span>Mở đoạn gốc</span>
+                          </button>
+                        </div>
+
+                        {cleanedExcerpt ? (
+                          <blockquote
+                            className={`mt-2 border-l-2 pl-3 font-editorial text-[13.5px] italic leading-[1.6] text-text-primary ${
+                              data.kind === "evidence"
+                                ? "border-accent-sage"
+                                : "border-accent-amber/60"
+                            }`}
+                          >
+                            <span className="inline-flex items-start gap-1.5">
+                              <Quote
+                                className="mt-1 h-3 w-3 shrink-0 text-text-tertiary"
+                                strokeWidth={1.5}
+                                aria-hidden="true"
+                              />
+                              <span>“{cleanedExcerpt}”</span>
+                            </span>
+                          </blockquote>
+                        ) : (
+                          <p className="mt-1.5 text-[12px] leading-[1.5] text-text-tertiary">
+                            {verification.tier === "inferred"
+                              ? "Nút tổng hợp khái niệm từ nhiều ý trong tài liệu, không gắn trích dẫn nguyên văn đơn lẻ."
+                              : "Chưa định vị được đoạn văn bản khớp trực tiếp — bấm Mở đoạn gốc để rà soát trang nguồn."}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* 1-Tap Review Mode Quick Bar */}
+                      <div
+                        data-testid="inspector-review-actions"
+                        role="group"
+                        aria-label={`Kiểm duyệt thẻ "${data.title}"`}
+                        className="mt-2.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.06em] text-text-tertiary">
+                            Kiểm duyệt:
                           </span>
-                        </blockquote>
-                      ) : null}
+                          {REVIEW_ACTION_STATUSES.map((stOpt) => {
+                            const stMeta = REVIEW_STATUS_META[stOpt];
+                            const isCurrent = reviewStatus === stOpt;
+                            return (
+                              <button
+                                key={stOpt}
+                                type="button"
+                                data-testid={`inspector-review-${node.id}-${stOpt}`}
+                                aria-pressed={isCurrent}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setNodeReviewStatus(
+                                    node.id,
+                                    isCurrent ? "unreviewed" : stOpt,
+                                  );
+                                }}
+                                className={`inline-flex h-6 items-center rounded-[4px] border px-2 text-[11px] font-medium transition-colors ${
+                                  isCurrent
+                                    ? stMeta.activeButtonClass
+                                    : "border-border-hairline bg-surface-base text-text-secondary hover:border-border-default hover:text-text-primary"
+                                }`}
+                              >
+                                {stMeta.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {reviewStatus !== "unreviewed" ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium ${reviewMeta.badgeClass}`}
+                          >
+                            {reviewMeta.label}
+                          </span>
+                        ) : null}
+                      </div>
 
                       {/* Footer: Tags + Cross-links + Expand + Verified Anchor Status */}
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-2.5">
@@ -965,14 +1212,25 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                             const meta = RELATION_META[relation];
                             const targetTitle =
                               nodeTitleById.get(edge.target) ?? edge.target;
+                            const isCrossWorkspace =
+                              activeDocument?.workspaceKind === "cross";
                             return (
                               <button
                                 key={edge.id}
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  scrollToNodeCard(edge.target);
+                                  if (isCrossWorkspace) {
+                                    selectEdge(edge.id);
+                                  } else {
+                                    scrollToNodeCard(edge.target);
+                                  }
                                 }}
+                                title={
+                                  isCrossWorkspace
+                                    ? "Bấm để mở khung Đối chiếu 2 nguồn cho cạnh liên kết này"
+                                    : `Đi tới nút "${targetTitle}"`
+                                }
                                 className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] transition-opacity hover:opacity-90 ${meta.className}`}
                               >
                                 <span>{edge.data?.label ?? meta.label}</span>

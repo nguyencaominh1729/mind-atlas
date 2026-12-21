@@ -5,9 +5,12 @@ import {
   clearStoredGeminiApiKey,
   getStoredAtlasLanguage,
   getStoredGeminiApiKey,
+  getStoredGeminiApiKeyMode,
   maskApiKey,
   setStoredAtlasLanguage,
   setStoredGeminiApiKey,
+  setStoredGeminiApiKeyMode,
+  type ByokStorageMode,
 } from "@/lib/ai/byok-storage";
 import { chunkDocumentUnits } from "@/lib/ai/chunker";
 import {
@@ -20,6 +23,10 @@ import {
   summarizeCrossAtlasCoverage,
   type CrossDocumentSourceBundle,
 } from "@/lib/ai/cross-atlas";
+import {
+  detectDuplicateNodes,
+  type DuplicateNodeWarning,
+} from "@/lib/ai/excerpt-quality";
 import { buildAtlasGraphFromSynthesis } from "@/lib/ai/graph-mapper";
 import { mergeExpandedSubgraph } from "@/lib/ai/graph-merge";
 import {
@@ -77,6 +84,7 @@ import {
   deleteAtlasNode,
   updateAtlasEdgeRelation,
   updateAtlasNode,
+  updateAtlasNodeReviewStatus,
   type AtlasNodeEditPatch,
   type CreateAtlasNodeInput,
 } from "@/lib/graph/mutations";
@@ -127,6 +135,7 @@ import { PdfOcrError, runPdfOcrPipeline } from "@/lib/parsers/pdf-ocr-client";
 import { inspectPdfMetadata, parsePdfDocument } from "@/lib/parsers/pdf-parser";
 import { inspectPptxMetadata, parsePptxDocument } from "@/lib/parsers/pptx-parser";
 import { detectScannedUnits } from "@/lib/parsers/scan-detector";
+import { REVIEW_STATUS_META } from "@/lib/ai/verification";
 import type {
   AtlasDocument,
   AtlasEdgeRelation,
@@ -136,10 +145,14 @@ import type {
   DocumentFormat,
   DocumentMimeType,
   DocumentUnit,
+  NodeReviewStatus,
   NormalizedRect,
   ParseProgress,
   SourceAnchor,
 } from "@/types/atlas";
+
+export type ReviewFilter = "all" | "unreviewed" | "needs_attention" | "verified";
+export type ByokModalTab = "api-key" | "privacy";
 
 export type ParseLifecycleStatus =
   | "idle"
@@ -264,6 +277,7 @@ interface AtlasStoreState {
   graph: AtlasGraphRecord | null;
   collapsibleNodeIds: Record<string, true>;
   hiddenCountByParent: Record<string, number>;
+  duplicateWarningsByNodeId: Record<string, DuplicateNodeWarning>;
   isDemoMode: boolean;
   isHydrating: boolean;
   isLayouting: boolean;
@@ -295,9 +309,13 @@ interface AtlasStoreState {
   atlasLanguage: AtlasLanguage;
   hasByokKey: boolean;
   maskedByokKey: string | null;
+  byokStorageMode: ByokStorageMode;
   freeTrialQuota: FreeTrialQuota | null;
   isLoadingQuota: boolean;
   byokModalOpen: boolean;
+  byokModalTab: ByokModalTab;
+  reviewMode: boolean;
+  reviewFilter: ReviewFilter;
   crossAtlasModalOpen: boolean;
   commandPaletteOpen: boolean;
   notice: StudioNotice | null;
@@ -333,6 +351,11 @@ interface AtlasStoreState {
   focusAnchorInReader: (anchor: SourceAnchor) => Promise<void>;
   focusAnchor: (anchor: SourceAnchor) => void;
   focusAnchorFromNode: (nodeId: string, anchor: SourceAnchor) => void;
+  openSourceLocation: (params: {
+    documentId?: string | null;
+    unitIndex: number;
+    anchor?: SourceAnchor | null;
+  }) => Promise<void>;
   focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => void;
   clearActiveAnchor: () => void;
   selectNode: (nodeId: string | null) => void;
@@ -345,6 +368,10 @@ interface AtlasStoreState {
   undoGraph: () => boolean;
   redoGraph: () => boolean;
   editNode: (nodeId: string, patch: AtlasNodeEditPatch) => boolean;
+  setNodeReviewStatus: (nodeId: string, status: NodeReviewStatus) => boolean;
+  toggleReviewMode: () => void;
+  setReviewMode: (enabled: boolean) => void;
+  setReviewFilter: (filter: ReviewFilter) => void;
   addManualNode: (
     input?: CreateAtlasNodeInput & { openEditor?: boolean },
   ) => string | null;
@@ -362,10 +389,12 @@ interface AtlasStoreState {
     fallbackRects?: readonly NormalizedRect[];
   }) => string | null;
   setAtlasLanguage: (language: AtlasLanguage) => void;
-  setByokModalOpen: (open: boolean) => void;
+  setByokModalOpen: (open: boolean, tab?: ByokModalTab) => void;
+  setByokModalTab: (tab: ByokModalTab) => void;
+  setByokStorageMode: (mode: ByokStorageMode) => void;
   setCrossAtlasModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
-  saveByokKey: (apiKey: string) => void;
+  saveByokKey: (apiKey: string, mode?: ByokStorageMode) => void;
   removeByokKey: () => void;
   fetchFreeTrialQuota: () => Promise<void>;
   generateAtlas: (options?: GenerateAtlasOptions) => Promise<void>;
@@ -411,9 +440,14 @@ function extractCollapsedNodeIds(graph: AtlasGraphRecord | null): string[] {
 function deriveSubtreeMeta(graph: AtlasGraphRecord | null): {
   collapsibleNodeIds: Record<string, true>;
   hiddenCountByParent: Record<string, number>;
+  duplicateWarningsByNodeId: Record<string, DuplicateNodeWarning>;
 } {
   if (!graph || graph.nodes.length === 0) {
-    return { collapsibleNodeIds: {}, hiddenCountByParent: {} };
+    return {
+      collapsibleNodeIds: {},
+      hiddenCountByParent: {},
+      duplicateWarningsByNodeId: {},
+    };
   }
   const visible = computeVisibleGraph(
     graph.nodes,
@@ -428,7 +462,12 @@ function deriveSubtreeMeta(graph: AtlasGraphRecord | null): {
   for (const [parentId, count] of visible.hiddenCountByParent.entries()) {
     hiddenCountByParent[parentId] = count;
   }
-  return { collapsibleNodeIds, hiddenCountByParent };
+  const duplicateWarningsByNodeId = detectDuplicateNodes(graph.nodes).byNodeId;
+  return {
+    collapsibleNodeIds,
+    hiddenCountByParent,
+    duplicateWarningsByNodeId,
+  };
 }
 
 function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
@@ -637,6 +676,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   graph: null,
   collapsibleNodeIds: {},
   hiddenCountByParent: {},
+  duplicateWarningsByNodeId: {},
   isDemoMode: false,
   isHydrating: true,
   isLayouting: false,
@@ -668,15 +708,20 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   atlasLanguage: "auto",
   hasByokKey: false,
   maskedByokKey: null,
+  byokStorageMode: "local",
   freeTrialQuota: null,
   isLoadingQuota: false,
   byokModalOpen: false,
+  byokModalTab: "api-key",
+  reviewMode: false,
+  reviewFilter: "all",
   crossAtlasModalOpen: false,
   commandPaletteOpen: false,
   notice: null,
 
   hydrateWorkspace: async () => {
     const storedKey = getStoredGeminiApiKey();
+    const storedKeyMode = getStoredGeminiApiKeyMode();
     const storedLanguage = getStoredAtlasLanguage();
     const initialTheme = resolveInitialTheme();
     applyThemeToDocument(initialTheme);
@@ -689,6 +734,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       atlasLanguage: storedLanguage,
       hasByokKey: Boolean(storedKey),
       maskedByokKey: maskApiKey(storedKey),
+      byokStorageMode: storedKeyMode,
     });
 
     if (!storedKey) {
@@ -1733,6 +1779,26 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     void get().focusAnchorInReader(anchor);
   },
 
+  openSourceLocation: async ({ documentId, unitIndex, anchor }) => {
+    if (anchor) {
+      await get().focusAnchorInReader(anchor);
+      return;
+    }
+
+    const state = get();
+    const isCross = state.activeDocument?.workspaceKind === "cross";
+    if (
+      isCross &&
+      documentId &&
+      documentId !== state.activeReaderDocumentId
+    ) {
+      await get().switchReaderDocument(documentId, { unitIndex });
+      return;
+    }
+
+    get().jumpToUnit(unitIndex);
+  },
+
   focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => {
     const currentGraph = get().graph;
     let updatedGraphForPersist: AtlasGraphRecord | null = null;
@@ -2173,6 +2239,59 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     return true;
   },
 
+  setNodeReviewStatus: (nodeId: string, status: NodeReviewStatus) => {
+    const state = get();
+    if (!state.graph) return false;
+
+    const existing = state.graph.nodes.find((n) => n.id === nodeId);
+    if (!existing) return false;
+
+    const currentStatus = existing.data.reviewStatus ?? "unreviewed";
+    if (currentStatus === status) return true;
+
+    const result = updateAtlasNodeReviewStatus(state.graph, nodeId, status);
+    if (!result.ok) {
+      set({ notice: nextNotice("warning", result.error) });
+      return false;
+    }
+
+    const previousSnapshot = cloneGraphSnapshot(state.graph);
+    const statusLabel = REVIEW_STATUS_META[status].label;
+
+    set((prev) => ({
+      graph: result.graph,
+      graphHistory: pushGraphHistory(prev.graphHistory, previousSnapshot),
+      notice: nextNotice(
+        status === "verified" ? "success" : "info",
+        `Đã gắn trạng thái "${statusLabel}" cho "${result.node.data.title}".`,
+      ),
+    }));
+
+    persistGraphNow(result.graph);
+    return true;
+  },
+
+  toggleReviewMode: () => {
+    set((prev) => {
+      const nextMode = !prev.reviewMode;
+      return {
+        reviewMode: nextMode,
+        reviewFilter: nextMode ? prev.reviewFilter : "all",
+      };
+    });
+  },
+
+  setReviewMode: (enabled: boolean) => {
+    set((prev) => ({
+      reviewMode: enabled,
+      reviewFilter: enabled ? prev.reviewFilter : "all",
+    }));
+  },
+
+  setReviewFilter: (filter: ReviewFilter) => {
+    set({ reviewFilter: filter });
+  },
+
   addManualNode: (input) => {
     const state = get();
     const { activeDocument } = state;
@@ -2495,8 +2614,35 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     set({ atlasLanguage: language });
   },
 
-  setByokModalOpen: (open: boolean) => {
-    set({ byokModalOpen: open });
+  setByokModalOpen: (open: boolean, tab?: ByokModalTab) => {
+    set((prev) => ({
+      byokModalOpen: open,
+      byokModalTab: open ? (tab ?? "api-key") : prev.byokModalTab,
+    }));
+  },
+
+  setByokModalTab: (tab: ByokModalTab) => {
+    set({ byokModalTab: tab });
+  },
+
+  setByokStorageMode: (mode: ByokStorageMode) => {
+    const result = setStoredGeminiApiKeyMode(mode);
+    const storedKey = getStoredGeminiApiKey();
+    set({
+      byokStorageMode: result.mode,
+      hasByokKey: Boolean(storedKey),
+      maskedByokKey: maskApiKey(storedKey),
+      notice: nextNotice(
+        "info",
+        mode === "session"
+          ? result.migrated
+            ? "Đã chuyển API Key sang sessionStorage (tự xóa ngay khi đóng tab)."
+            : "Đã chọn lưu API Key theo phiên (sessionStorage — tự xóa khi đóng tab)."
+          : result.migrated
+            ? "Đã chuyển API Key sang localStorage (giữ lại giữa các lần mở trình duyệt)."
+            : "Đã chọn lưu API Key trên trình duyệt (localStorage).",
+      ),
+    });
   },
 
   setCrossAtlasModalOpen: (open: boolean) => {
@@ -2507,16 +2653,18 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     set({ commandPaletteOpen: open });
   },
 
-  saveByokKey: (apiKey: string) => {
+  saveByokKey: (apiKey: string, mode?: ByokStorageMode) => {
     const trimmed = apiKey.trim();
     if (!trimmed) {
       get().removeByokKey();
       return;
     }
-    setStoredGeminiApiKey(trimmed);
+    const targetMode = mode ?? get().byokStorageMode;
+    setStoredGeminiApiKey(trimmed, targetMode);
     set((state) => ({
       hasByokKey: true,
       maskedByokKey: maskApiKey(trimmed),
+      byokStorageMode: targetMode,
       synthesisState:
         state.synthesisState.status === "error" &&
         (state.synthesisState.errorCode === "MISSING_API_KEY" ||
@@ -2526,7 +2674,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           : state.synthesisState,
       notice: nextNotice(
         "success",
-        "Đã lưu Gemini API Key (BYOK) vào localStorage trình duyệt.",
+        targetMode === "session"
+          ? "Đã lưu Gemini API Key (BYOK) vào sessionStorage — tự xóa ngay khi đóng tab."
+          : "Đã lưu Gemini API Key (BYOK) vào localStorage trình duyệt.",
       ),
     }));
   },
@@ -2538,7 +2688,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       maskedByokKey: null,
       notice: nextNotice(
         "info",
-        "Đã xóa Gemini API Key khỏi localStorage trình duyệt.",
+        "Đã xóa sạch Gemini API Key khỏi cả localStorage và sessionStorage.",
       ),
     });
     void get().fetchFreeTrialQuota();

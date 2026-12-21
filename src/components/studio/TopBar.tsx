@@ -22,6 +22,7 @@ import {
   PenTool,
   Presentation,
   Search,
+  ShieldCheck,
   Sun,
   Trash2,
   Upload,
@@ -50,6 +51,7 @@ export function TopBar({
   const parseState = useAtlasStore((s) => s.parseState);
   const atlasLanguage = useAtlasStore((s) => s.atlasLanguage);
   const hasByokKey = useAtlasStore((s) => s.hasByokKey);
+  const byokStorageMode = useAtlasStore((s) => s.byokStorageMode);
   const freeTrialQuota = useAtlasStore((s) => s.freeTrialQuota);
   const theme = useAtlasStore((s) => s.theme);
 
@@ -185,6 +187,12 @@ export function TopBar({
           </span>
           <span className="text-[14px] font-semibold tracking-[-0.015em] text-text-primary">
             MindAtlas
+          </span>
+          <span
+            data-testid="topbar-version-badge"
+            className="rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.04em] text-text-secondary"
+          >
+            V2.2
           </span>
         </div>
 
@@ -731,12 +739,12 @@ export function TopBar({
         <button
           type="button"
           data-testid={showFreeQuota ? "topbar-free-trial-badge" : "topbar-api-key-btn"}
-          onClick={() => setByokModalOpen(true)}
+          onClick={() => setByokModalOpen(true, "api-key")}
           title={
             showFreeQuota && freeTrialQuota
               ? `Lượt miễn phí hôm nay: còn ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} tạo bản đồ · ${freeTrialQuota.remainingExpand}/${freeTrialQuota.limitExpand} đào sâu · ${freeTrialQuota.remainingOcrPages}/${freeTrialQuota.limitOcrPages} trang OCR. Bấm để xem chi tiết hoặc nhập API Key cá nhân.`
               : hasByokKey
-                ? "Đang dùng Gemini API Key cá nhân. Bấm để thay đổi hoặc xóa khóa."
+                ? `Đang dùng Gemini API Key cá nhân (${byokStorageMode === "session" ? "sessionStorage · theo phiên" : "localStorage"}). Bấm để thay đổi hoặc xóa khóa.`
                 : "Cài đặt hạn mức và Gemini API Key cá nhân"
           }
           aria-label={
@@ -771,6 +779,19 @@ export function TopBar({
           ) : (
             <span className="hidden lg:inline">API Key</span>
           )}
+        </button>
+
+        {/* (3c-bis) Dữ liệu & Quyền riêng tư Button */}
+        <button
+          type="button"
+          data-testid="topbar-privacy-btn"
+          onClick={() => setByokModalOpen(true, "privacy")}
+          aria-label="Mở bảng minh bạch Dữ liệu & Quyền riêng tư"
+          title="Dữ liệu & Bảo mật · Xem nơi lưu tệp gốc, bản đồ và API Key"
+          className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-border-default bg-surface-elevated px-2 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
+        >
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-status-success" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden xl:inline">Quyền riêng tư</span>
         </button>
 
         {/* Compact Quick Search (Ctrl+K) */}

@@ -32,6 +32,20 @@ export interface CharRange {
   end: number;
 }
 
+export type AnchorVerificationTier =
+  | "exact"
+  | "page"
+  | "approximate"
+  | "inferred"
+  | "unverified";
+
+export type NodeReviewStatus =
+  | "unreviewed"
+  | "verified"
+  | "needs_edit"
+  | "unsupported"
+  | "duplicate";
+
 export interface SourceAnchor {
   /** Unique anchor id (e.g. "anc_p14_01") */
   id: string;
@@ -51,6 +65,10 @@ export interface SourceAnchor {
   charRange?: CharRange;
   /** Matching confidence from text-to-bbox alignment (0..1) */
   confidence: number;
+  /** Optional v2.2 citation verification tier computed from real anchor alignment */
+  verificationTier?: AnchorVerificationTier;
+  /** Optional v2.2 raw text-alignment match score (0..1) */
+  matchScore?: number;
 }
 
 export type DocumentMimeType =
@@ -175,6 +193,8 @@ export interface AtlasNodeData extends Record<string, unknown> {
   status: AtlasNodeStatus;
   /** Whether the user manually repositioned this node (preserved during partial re-layout) */
   pinnedPosition?: boolean;
+  /** Optional v2.2 user review & verification status */
+  reviewStatus?: NodeReviewStatus;
 }
 
 export type AtlasEdgeRelation =
@@ -262,6 +282,22 @@ export const charRangeSchema = z
     message: "charRange.end must be >= charRange.start",
   });
 
+export const anchorVerificationTierSchema = z.enum([
+  "exact",
+  "page",
+  "approximate",
+  "inferred",
+  "unverified",
+]);
+
+export const nodeReviewStatusSchema = z.enum([
+  "unreviewed",
+  "verified",
+  "needs_edit",
+  "unsupported",
+  "duplicate",
+]);
+
 export const sourceAnchorSchema = z.object({
   id: z.string().min(1),
   documentId: z.string().min(1).optional(),
@@ -272,6 +308,8 @@ export const sourceAnchorSchema = z.object({
   quote: z.string(),
   charRange: charRangeSchema.optional(),
   confidence: z.number().finite().min(0).max(1),
+  verificationTier: anchorVerificationTierSchema.optional(),
+  matchScore: z.number().finite().min(0).max(1).optional(),
 });
 
 export const documentMimeTypeSchema = z.enum([
@@ -378,6 +416,7 @@ export const atlasNodeDataSchema = z.object({
   descendantCount: z.number().int().min(0).default(0),
   status: atlasNodeStatusSchema,
   pinnedPosition: z.boolean().optional(),
+  reviewStatus: nodeReviewStatusSchema.optional(),
 });
 
 export const atlasEdgeRelationSchema = z.enum([

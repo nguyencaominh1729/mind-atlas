@@ -2,9 +2,12 @@
 
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
+  AlertTriangle,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Crosshair,
   GitBranchPlus,
   GitCompareArrows,
@@ -23,12 +26,19 @@ import {
   formatShortDocumentLabel,
   getCrossDocumentAccent,
 } from "@/lib/ai/cross-atlas";
+import { cleanExcerptBoundary } from "@/lib/ai/excerpt-quality";
+import {
+  getNodeVerificationSummary,
+  REVIEW_ACTION_STATUSES,
+  REVIEW_STATUS_META,
+} from "@/lib/ai/verification";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type {
   AtlasDocument,
   AtlasFlowNode,
   AtlasNodeKind,
   DocumentFormat,
+  NodeReviewStatus,
   SourceAnchor,
 } from "@/types/atlas";
 
@@ -200,6 +210,9 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   });
   const hasChildren = useAtlasStore((s) => Boolean(s.collapsibleNodeIds[id]));
   const hiddenCount = useAtlasStore((s) => s.hiddenCountByParent[id] ?? 0);
+  const duplicateWarning = useAtlasStore((s) => s.duplicateWarningsByNodeId[id]);
+  const reviewMode = useAtlasStore((s) => s.reviewMode);
+  const reviewFilter = useAtlasStore((s) => s.reviewFilter);
   const isExpandingThisNode = useAtlasStore((s) => s.expandingNodeId === id);
   const isStreamingAny = useAtlasStore((s) => s.synthesisState.status === "streaming");
   const focusAnchorFromNode = useAtlasStore((s) => s.focusAnchorFromNode);
@@ -207,6 +220,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   const selectNode = useAtlasStore((s) => s.selectNode);
   const setEditingNodeId = useAtlasStore((s) => s.setEditingNodeId);
   const editNode = useAtlasStore((s) => s.editNode);
+  const setNodeReviewStatus = useAtlasStore((s) => s.setNodeReviewStatus);
   const addManualNode = useAtlasStore((s) => s.addManualNode);
   const deleteNode = useAtlasStore((s) => s.deleteNode);
   const toggleNodeCollapse = useAtlasStore((s) => s.toggleNodeCollapse);
@@ -239,6 +253,29 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   const isPinned = data.pinnedPosition === true;
   const isCollapsed = data.collapsed === true && hiddenCount > 0;
   const primaryAnchor: SourceAnchor | undefined = data.anchors[0];
+  const verification = getNodeVerificationSummary(data);
+  const reviewStatus: NodeReviewStatus = data.reviewStatus ?? "unreviewed";
+  const reviewMeta = REVIEW_STATUS_META[reviewStatus];
+  const showDuplicateWarning =
+    Boolean(duplicateWarning) && reviewStatus !== "verified";
+  const matchPercent =
+    verification.matchScore !== null
+      ? Math.round(verification.matchScore * 100)
+      : null;
+  const rawExcerpt = data.verbatimExcerpt || primaryAnchor?.quote || "";
+  const cleanedExcerpt = rawExcerpt ? cleanExcerptBoundary(rawExcerpt, 240) : "";
+
+  const isDimmedByReviewFilter =
+    reviewMode &&
+    reviewFilter !== "all" &&
+    ((reviewFilter === "unreviewed" && reviewStatus !== "unreviewed") ||
+      (reviewFilter === "verified" && reviewStatus !== "verified") ||
+      (reviewFilter === "needs_attention" &&
+        reviewStatus !== "needs_edit" &&
+        reviewStatus !== "unsupported" &&
+        reviewStatus !== "duplicate" &&
+        !showDuplicateWarning));
+
   const primaryAnchorMeta =
     isCrossAtlas && primaryAnchor
       ? resolveCrossAnchorDisplay(primaryAnchor, crossSourceDocuments, format)
@@ -246,6 +283,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   const unitRangeLabel = primaryAnchorMeta
     ? primaryAnchorMeta.compactLabel
     : formatUnitRange(format, data.unitRange);
+  const fullUnitRangeLabel = formatUnitRange(format, data.unitRange);
 
   const borderClass = isSelected
     ? "border-border-accent shadow-[var(--shadow-accent-ring)]"
@@ -295,6 +333,28 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
     event.stopPropagation();
     if (isSoleRoot) return;
     deleteNode(id);
+  };
+
+  const handleReviewStatusClick = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    targetStatus: Exclude<NodeReviewStatus, "unreviewed">,
+  ) => {
+    event.stopPropagation();
+    const nextStatus: NodeReviewStatus =
+      reviewStatus === targetStatus ? "unreviewed" : targetStatus;
+    setNodeReviewStatus(id, nextStatus);
+  };
+
+  const handleOpenPrimarySource = (
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    event.stopPropagation();
+    if (primaryAnchor) {
+      focusAnchorFromNode(id, primaryAnchor);
+    } else {
+      selectNode(id);
+      jumpToUnit(data.unitRange[0]);
+    }
   };
 
   const handleCardDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
@@ -354,17 +414,51 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
     </div>
   );
 
+  const reviewActionStrip = reviewMode ? (
+    <div
+      data-testid="node-review-actions"
+      role="group"
+      aria-label={`Đánh dấu kiểm duyệt cho "${data.title}"`}
+      className="nodrag nokey mt-2 flex flex-wrap items-center gap-1 border-t border-border-hairline pt-2"
+    >
+      {REVIEW_ACTION_STATUSES.map((statusOption) => {
+        const optMeta = REVIEW_STATUS_META[statusOption];
+        const isCurrent = reviewStatus === statusOption;
+        return (
+          <button
+            key={statusOption}
+            type="button"
+            data-testid={`node-review-${statusOption}`}
+            aria-pressed={isCurrent}
+            onClick={(e) => handleReviewStatusClick(e, statusOption)}
+            className={`nodrag nokey inline-flex min-h-[22px] items-center rounded-[4px] border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors duration-100 ${
+              isCurrent
+                ? optMeta.activeButtonClass
+                : "border-border-hairline bg-surface-base text-text-secondary hover:border-border-default hover:text-text-primary"
+            }`}
+          >
+            {optMeta.label}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
   return (
     <article
       data-node-id={id}
       data-node-kind={data.kind}
       data-zoom-tier={zoomTier}
+      data-verification-tier={verification.tier}
+      data-review-status={reviewStatus}
       data-pinned={isPinned ? "true" : "false"}
       data-collapsed={isCollapsed ? "true" : "false"}
       data-editing={isEditing ? "true" : "false"}
       onDoubleClick={handleCardDoubleClick}
       aria-label={`${kindStyle.eyebrow}: ${data.title}`}
-      className={`group relative rounded-[8px] border text-left transition-colors duration-150 ${
+      className={`group relative rounded-[8px] border text-left transition-[color,background-color,border-color,opacity] duration-150 ${
+        isDimmedByReviewFilter ? "opacity-35 hover:opacity-90" : ""
+      } ${
         isEditing
           ? "w-[336px] border-border-accent bg-surface-overlay shadow-[var(--shadow-overlay)]"
           : `[contain:layout_style] ${kindStyle.widthClass} ${borderClass} ${surfaceClass}`
@@ -443,7 +537,9 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 </span>
               ) : null}
               <span className="rounded-[4px] border border-border-hairline bg-surface-base px-1.5 py-0.5 text-text-tertiary">
-                {unitRangeLabel}
+                {verification.isWideRange && !primaryAnchor
+                  ? `Phạm vi ${fullUnitRangeLabel}`
+                  : unitRangeLabel}
               </span>
             </div>
           </div>
@@ -459,6 +555,29 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
           >
             {data.title}
           </h3>
+
+          {reviewStatus !== "unreviewed" || showDuplicateWarning ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              {reviewStatus !== "unreviewed" ? (
+                <span
+                  data-testid="node-review-badge"
+                  className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium ${reviewMeta.badgeClass}`}
+                >
+                  {reviewMeta.label}
+                </span>
+              ) : null}
+              {showDuplicateWarning ? (
+                <span
+                  data-testid="node-duplicate-warning"
+                  title={`Trùng lặp tiềm năng với: ${duplicateWarning?.matchedTitles.join(", ")}`}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-accent-terracotta/50 bg-accent-terracotta/10 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-accent-terracotta"
+                >
+                  <Copy className="h-2.5 w-2.5" strokeWidth={1.6} aria-hidden="true" />
+                  Trùng lặp tiềm năng
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -565,6 +684,57 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
             </p>
           ) : null}
 
+          {/* Trust & Review Status Strip (Meso) */}
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <span
+              data-testid="node-verification-badge"
+              title={verification.meta.description}
+              className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium ${verification.meta.badgeClass}`}
+            >
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${verification.meta.dotClass}`}
+                aria-hidden="true"
+              />
+              <span>{verification.displayLabel}</span>
+              {matchPercent !== null ? (
+                <span className="tabular-nums opacity-85">{matchPercent}%</span>
+              ) : null}
+            </span>
+
+            {verification.isWideRange && primaryAnchor ? (
+              <span
+                data-testid="node-wide-range-badge"
+                title={`Nút này tổng hợp phạm vi rộng (${fullUnitRangeLabel}), không chỉ riêng một đoạn văn.`}
+                className="inline-flex items-center rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-text-secondary"
+              >
+                Cấp trang / Phạm vi · {fullUnitRangeLabel}
+              </span>
+            ) : null}
+
+            {reviewStatus !== "unreviewed" ? (
+              <span
+                data-testid="node-review-badge"
+                className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium ${reviewMeta.badgeClass}`}
+              >
+                {reviewStatus === "verified" ? (
+                  <CheckCircle2 className="h-2.5 w-2.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                ) : null}
+                <span>{reviewMeta.label}</span>
+              </span>
+            ) : null}
+
+            {showDuplicateWarning ? (
+              <span
+                data-testid="node-duplicate-warning"
+                title={`Trùng lặp tiềm năng với: ${duplicateWarning?.matchedTitles.join(", ")}`}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-accent-terracotta/55 bg-accent-terracotta/10 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-accent-terracotta"
+              >
+                <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                <span>Trùng lặp tiềm năng</span>
+              </span>
+            ) : null}
+          </div>
+
           {data.kind === "question" ? (
             <div
               className="mt-2 border-t border-dashed border-accent-terracotta/35 pt-2"
@@ -615,11 +785,15 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 <button
                   type="button"
                   onClick={handleUnitJump}
-                  aria-label={`Đi tới ${unitRangeLabel} trong trình đọc nguồn`}
+                  aria-label={`Đi tới ${fullUnitRangeLabel} trong trình đọc nguồn`}
                   className="nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-text-secondary transition-colors duration-100 hover:border-border-accent hover:text-accent-amber"
                 >
                   <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                  <span>{unitRangeLabel}</span>
+                  <span>
+                    {verification.isWideRange
+                      ? `Phạm vi ${fullUnitRangeLabel}`
+                      : fullUnitRangeLabel}
+                  </span>
                 </button>
               )}
             </div>
@@ -662,12 +836,18 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               </button>
             </div>
           </div>
+
+          {reviewActionStrip}
         </div>
       ) : null}
 
-      {/* Tier 3: MICRO (>= 1.05) — deep evidence, keyPoints, verbatim Newsreader quote, all anchors */}
+      {/* Tier 3: MICRO (>= 1.05) — deep evidence, keyPoints, Bằng chứng nguồn, all anchors */}
       {!isEditing && zoomTier === "micro" ? (
-        <div className="flex max-h-[272px] flex-col p-3">
+        <div
+          className={`flex flex-col p-3 ${
+            reviewMode ? "max-h-[328px]" : "max-h-[296px]"
+          }`}
+        >
           <div className="flex shrink-0 items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <span
@@ -787,27 +967,105 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               </ul>
             ) : null}
 
-            {data.verbatimExcerpt ? (
-              <blockquote
-                className={`nodrag select-text cursor-text rounded-r-[4px] border-l-2 bg-surface-base/80 py-1.5 pr-2.5 pl-2.5 font-editorial text-[13.5px] italic leading-[1.6] text-text-primary ${
-                  data.kind === "evidence"
-                    ? "border-accent-sage"
-                    : data.kind === "question"
-                      ? "border-accent-terracotta"
-                      : "border-accent-amber"
-                }`}
-              >
-                <span className="mb-0.5 flex items-center gap-1 font-mono text-[9.5px] not-italic uppercase tracking-[0.08em] text-text-tertiary">
-                  {data.kind === "question" ? (
-                    <HelpCircle className="h-2.5 w-2.5 text-accent-terracotta" strokeWidth={1.5} aria-hidden="true" />
-                  ) : (
-                    <Quote className="h-2.5 w-2.5 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />
-                  )}
-                  Trích dẫn nguyên văn
-                </span>
-                “{data.verbatimExcerpt}”
-              </blockquote>
-            ) : null}
+            {/* Dedicated Bằng chứng nguồn section (Micro Tier) */}
+            <div
+              data-testid="node-source-evidence"
+              className="rounded-[6px] border border-border-hairline bg-surface-base/90 p-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="font-mono text-[9.5px] font-medium uppercase tracking-[0.07em] text-text-tertiary">
+                    Bằng chứng nguồn
+                  </span>
+                  <span
+                    data-testid="node-verification-badge"
+                    title={verification.meta.description}
+                    className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium ${verification.meta.badgeClass}`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${verification.meta.dotClass}`}
+                      aria-hidden="true"
+                    />
+                    <span>{verification.displayLabel}</span>
+                    {matchPercent !== null ? (
+                      <span className="tabular-nums opacity-85">
+                        {matchPercent}%
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="node-open-source-btn"
+                  onClick={handleOpenPrimarySource}
+                  className="nodrag nokey inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-accent-amber-text transition-colors hover:bg-accent-amber hover:text-text-on-accent"
+                >
+                  <Crosshair className="h-2.5 w-2.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                  <span>Mở đoạn gốc</span>
+                </button>
+              </div>
+
+              {verification.isWideRange ? (
+                <div
+                  data-testid="node-wide-range-badge"
+                  className="mt-1 font-mono text-[9.5px] text-text-secondary"
+                >
+                  Cấp trang / Phạm vi: {fullUnitRangeLabel}
+                </div>
+              ) : null}
+
+              {cleanedExcerpt ? (
+                <blockquote
+                  className={`nodrag select-text cursor-text mt-1.5 rounded-r-[4px] border-l-2 bg-surface-elevated/85 py-1.5 pr-2 pl-2 font-editorial text-[13px] italic leading-[1.58] text-text-primary ${
+                    data.kind === "evidence"
+                      ? "border-accent-sage"
+                      : data.kind === "question"
+                        ? "border-accent-terracotta"
+                        : "border-accent-amber"
+                  }`}
+                >
+                  <span className="mb-0.5 flex items-center gap-1 font-mono text-[9px] not-italic uppercase tracking-[0.07em] text-text-tertiary">
+                    {data.kind === "question" ? (
+                      <HelpCircle className="h-2.5 w-2.5 text-accent-terracotta" strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Quote className="h-2.5 w-2.5 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                    Trích dẫn nguyên văn
+                  </span>
+                  “{cleanedExcerpt}”
+                </blockquote>
+              ) : (
+                <p className="mt-1.5 text-[11.5px] leading-[1.45] text-text-tertiary">
+                  {verification.tier === "inferred"
+                    ? "Nút tổng hợp khái niệm từ nhiều ý, không gắn trích dẫn nguyên văn đơn lẻ."
+                    : "Chưa định vị được đoạn trích cụ thể — bấm Mở đoạn gốc để kiểm tra trang nguồn."}
+                </p>
+              )}
+
+              {reviewStatus !== "unreviewed" || showDuplicateWarning ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  {reviewStatus !== "unreviewed" ? (
+                    <span
+                      data-testid="node-review-badge"
+                      className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium ${reviewMeta.badgeClass}`}
+                    >
+                      {reviewMeta.label}
+                    </span>
+                  ) : null}
+                  {showDuplicateWarning ? (
+                    <span
+                      data-testid="node-duplicate-warning"
+                      title={`Trùng lặp tiềm năng với: ${duplicateWarning?.matchedTitles.join(", ")}`}
+                      className="inline-flex items-center gap-1 rounded-[4px] border border-accent-terracotta/55 bg-accent-terracotta/10 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-accent-terracotta"
+                    >
+                      <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                      <span>Trùng lặp tiềm năng</span>
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           {/* All clickable SourceAnchor chips + tags */}
@@ -910,6 +1168,8 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               </button>
             </div>
           </div>
+
+          {reviewActionStrip}
         </div>
       ) : null}
 

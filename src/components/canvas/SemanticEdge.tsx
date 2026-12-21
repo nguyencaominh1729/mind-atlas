@@ -9,6 +9,7 @@ import {
 } from "@xyflow/react";
 import { Trash2 } from "lucide-react";
 import { memo, useState } from "react";
+import { buildCrossEdgeEvidenceComparison } from "@/lib/ai/verification";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type { AtlasEdgeRelation, AtlasFlowEdge } from "@/types/atlas";
 
@@ -78,8 +79,9 @@ function SemanticEdgeComponent({
     (s) => s.selectedNodeId === source || s.selectedNodeId === target,
   );
   const isCrossDocumentEdge = useAtlasStore((s) => {
-    if (s.activeDocument?.workspaceKind !== "cross" || !s.graph) return false;
-    if ((data?.relation ?? "hierarchy") === "hierarchy") return false;
+    const rel = data?.relation ?? "hierarchy";
+    if (rel === "hierarchy" || !s.graph) return false;
+    if (s.activeDocument?.workspaceKind === "cross") return true;
     const srcNode = s.graph.nodes.find((n) => n.id === source);
     const tgtNode = s.graph.nodes.find((n) => n.id === target);
     if (!srcNode || !tgtNode) return false;
@@ -91,6 +93,26 @@ function SemanticEdgeComponent({
       .filter((d): d is string => Boolean(d));
     return srcDocs.some((sd) => tgtDocs.some((td) => sd !== td));
   });
+  const crossEdgeLabelText = useAtlasStore((s) => {
+    const rel = data?.relation ?? "hierarchy";
+    if (rel === "hierarchy" || !s.graph) return "";
+    const edgeObj = s.graph.edges.find((e) => e.id === id);
+    if (!edgeObj) return "";
+    const cmp = buildCrossEdgeEvidenceComparison({
+      edge: edgeObj,
+      nodes: s.graph.nodes,
+      sourceDocuments: s.crossSourceDocuments,
+      activeDocument: s.activeDocument,
+    });
+    if (!cmp) return "";
+    if (s.activeDocument?.workspaceKind !== "cross" && !cmp.isCrossDocument) {
+      return "";
+    }
+    return cmp.hasSufficientEvidence
+      ? cmp.relationLabel
+      : `${cmp.relationLabel} · Chưa đủ căn cứ`;
+  });
+  const selectEdge = useAtlasStore((s) => s.selectEdge);
   const updateEdgeRelation = useAtlasStore((s) => s.updateEdgeRelation);
   const deleteEdge = useAtlasStore((s) => s.deleteEdge);
 
@@ -159,8 +181,10 @@ function SemanticEdgeComponent({
   }
 
   const labelText =
-    data?.label?.trim() ||
-    (relation !== "hierarchy" ? RELATION_LABEL_FALLBACK[relation] : "");
+    isCrossDocumentEdge && relation !== "hierarchy" && crossEdgeLabelText
+      ? crossEdgeLabelText
+      : data?.label?.trim() ||
+        (relation !== "hierarchy" ? RELATION_LABEL_FALLBACK[relation] : "");
 
   // Macro: always hide labels; Meso: hover/selected OR explicit Cross-Atlas cross-document edge; Micro: hover/selected/near/cross-doc
   const shouldShowLabel =
@@ -260,13 +284,34 @@ function SemanticEdgeComponent({
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
-            className="nodrag nopan pointer-events-none absolute z-10"
+            className={`nodrag nopan absolute z-10 ${
+              isCrossDocumentEdge && relation !== "hierarchy"
+                ? "pointer-events-auto"
+                : "pointer-events-none"
+            }`}
           >
-            <span
-              className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] ${RELATION_BADGE_CLASS[relation]}`}
-            >
-              {labelText}
-            </span>
+            {isCrossDocumentEdge && relation !== "hierarchy" ? (
+              <button
+                type="button"
+                data-testid={`cross-edge-badge-${id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  selectEdge(id);
+                }}
+                title="Bấm để mở khung Đối chiếu 2 nguồn và kiểm chứng văn bản gốc"
+                aria-label={`Đối chiếu 2 nguồn: ${labelText}`}
+                className={`nodrag nokey inline-flex cursor-pointer items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.05em] shadow-[var(--shadow-elevated)] transition-colors hover:border-border-accent ${RELATION_BADGE_CLASS[relation]}`}
+              >
+                <span>{labelText}</span>
+                <span className="opacity-70">· Kiểm chứng</span>
+              </button>
+            ) : (
+              <span
+                className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] ${RELATION_BADGE_CLASS[relation]}`}
+              >
+                {labelText}
+              </span>
+            )}
           </div>
         </EdgeLabelRenderer>
       ) : null}

@@ -1,3 +1,4 @@
+import { cleanExcerptBoundary } from "@/lib/ai/excerpt-quality";
 import type {
   AtlasSynthesisBatch,
   PartialAiSynthesisEdge,
@@ -400,7 +401,9 @@ export function buildAtlasGraphFromSynthesis(
         title: node.title,
         summary: node.summary,
         keyPoints: node.keyPoints,
-        verbatimExcerpt: node.verbatimQuote || undefined,
+        verbatimExcerpt: node.verbatimQuote
+          ? cleanExcerptBoundary(node.verbatimQuote) || undefined
+          : undefined,
         depth,
         unitRange: node.unitRange,
         anchors,
