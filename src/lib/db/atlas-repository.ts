@@ -24,6 +24,7 @@ export interface RestoredWorkspace {
   activeDocument: AtlasDocument | null;
   activeBlob: Blob | null;
   units: DocumentUnit[];
+  graph: AtlasGraphRecord | null;
 }
 
 /**
@@ -266,6 +267,7 @@ export async function loadMostRecentWorkspace(): Promise<RestoredWorkspace> {
       activeDocument: null,
       activeBlob: null,
       units: [],
+      graph: null,
     };
   }
 
@@ -274,9 +276,10 @@ export async function loadMostRecentWorkspace(): Promise<RestoredWorkspace> {
     (lastId ? documents.find((doc) => doc.id === lastId) : undefined) ??
     documents[0];
 
-  const [activeBlob, units] = await Promise.all([
+  const [activeBlob, units, graph] = await Promise.all([
     getDocumentBlob(activeDocument.id),
     getDocumentUnits(activeDocument.id),
+    getGraph(activeDocument.id),
   ]);
 
   return {
@@ -284,5 +287,6 @@ export async function loadMostRecentWorkspace(): Promise<RestoredWorkspace> {
     activeDocument,
     activeBlob: activeBlob ?? null,
     units,
+    graph: graph ?? null,
   };
 }

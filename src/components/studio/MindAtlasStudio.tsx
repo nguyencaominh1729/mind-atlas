@@ -4,6 +4,7 @@ import { MotionConfig } from "framer-motion";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
+import { ByokSettingsModal } from "@/components/studio/ByokSettingsModal";
 import { SplitWorkspace } from "@/components/studio/SplitWorkspace";
 import { TopBar } from "@/components/studio/TopBar";
 import { useAtlasStore } from "@/store/useAtlasStore";
@@ -55,6 +56,7 @@ export default function MindAtlasStudio() {
         return;
       }
       if (event.key === "Escape") {
+        if (document.querySelector("dialog[open]")) return;
         clearActiveAnchor();
       }
     };
@@ -75,6 +77,8 @@ export default function MindAtlasStudio() {
           readerPanelRef={readerPanelRef}
           onReaderCollapsedChange={setIsReaderCollapsed}
         />
+
+        <ByokSettingsModal />
 
         {/* Centralized polite live region for parse/storage feedback */}
         <div

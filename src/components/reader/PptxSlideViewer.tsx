@@ -7,7 +7,7 @@ import { createPptxMediaSession } from "@/lib/parsers/pptx-parser";
 import type { DocumentUnit, SourceAnchor } from "@/types/atlas";
 
 interface PptxSlideViewerProps {
-  blob: Blob;
+  blob?: Blob | null;
   units: DocumentUnit[];
   zoom: number;
   activeUnitIndex: number;
@@ -49,7 +49,7 @@ export function PptxSlideViewer({
   // StrictMode-safe ObjectURL lifecycle: fresh session per effect mount,
   // clean URL.revokeObjectURL on cleanup/blob switch/unmount.
   useEffect(() => {
-    if (uniqueMediaPaths.length === 0) return;
+    if (!blob || uniqueMediaPaths.length === 0) return;
 
     let cancelled = false;
     const session = createPptxMediaSession(blob);
@@ -78,7 +78,7 @@ export function PptxSlideViewer({
     };
   }, [blob, uniqueMediaPaths]);
 
-  const mediaUrls = mediaState.blob === blob ? mediaState.urls : {};
+  const mediaUrls = blob && mediaState.blob === blob ? mediaState.urls : {};
 
   useEffect(() => {
     const container = scrollContainerRef.current;

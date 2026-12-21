@@ -8,7 +8,7 @@ import {
   type PanelImperativeHandle,
 } from "react-resizable-panels";
 import { SourceReaderPane } from "@/components/reader/SourceReaderPane";
-import { StageOneCanvasWorkbench } from "@/components/studio/StageOneCanvasWorkbench";
+import { SynthesisInspector } from "@/components/studio/SynthesisInspector";
 
 interface SplitWorkspaceProps {
   readerPanelRef: RefObject<PanelImperativeHandle | null>;
@@ -48,7 +48,7 @@ export function SplitWorkspace({
         />
 
         <Panel id="atlas-workbench" minSize="32%">
-          <StageOneCanvasWorkbench />
+          <SynthesisInspector />
         </Panel>
       </Group>
     </main>

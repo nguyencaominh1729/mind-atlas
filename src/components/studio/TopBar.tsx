@@ -1,10 +1,13 @@
 "use client";
 
 import {
+  BookMarked,
   Check,
   ChevronDown,
   Compass,
   FileText,
+  Globe,
+  KeyRound,
   PanelLeftClose,
   PanelLeftOpen,
   Presentation,
@@ -13,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { AtlasLanguage } from "@/lib/ai/schemas";
 import { formatByteSize } from "@/lib/db";
 import { useAtlasStore } from "@/store/useAtlasStore";
 
@@ -24,11 +28,18 @@ interface TopBarProps {
 export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
   const documents = useAtlasStore((s) => s.documents);
   const activeDocument = useAtlasStore((s) => s.activeDocument);
+  const isDemoMode = useAtlasStore((s) => s.isDemoMode);
   const parseState = useAtlasStore((s) => s.parseState);
+  const atlasLanguage = useAtlasStore((s) => s.atlasLanguage);
+  const hasByokKey = useAtlasStore((s) => s.hasByokKey);
+
   const ingestFile = useAtlasStore((s) => s.ingestFile);
+  const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
   const cancelParsing = useAtlasStore((s) => s.cancelParsing);
   const selectDocument = useAtlasStore((s) => s.selectDocument);
   const deleteDocument = useAtlasStore((s) => s.deleteDocument);
+  const setAtlasLanguage = useAtlasStore((s) => s.setAtlasLanguage);
+  const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -65,18 +76,18 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
   const progressTotal = Math.max(1, parseState.progress?.total ?? 1);
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border-hairline bg-surface-base px-3">
+    <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
       {/* Left: Brand, Panel Toggle, Document Switcher */}
       <div className="flex min-w-0 items-center gap-2">
-        <div className="flex items-center gap-2 pr-1">
+        <div className="flex items-center gap-2 pr-0.5">
           <span className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-border-accent bg-accent-amber-soft text-accent-amber">
             <Compass className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </span>
           <span className="text-[13px] font-semibold tracking-[-0.01em] text-text-primary">
             MindAtlas
           </span>
-          <span className="hidden rounded-[4px] border border-border-hairline bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary sm:inline-block">
-            Stage 1
+          <span className="hidden rounded-[4px] border border-border-hairline bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary xl:inline-block">
+            Stage 2
           </span>
         </div>
 
@@ -98,8 +109,8 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
           ) : (
             <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           )}
-          <span className="hidden md:inline">Nguồn</span>
-          <kbd className="hidden rounded-[4px] border border-border-hairline bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-text-tertiary md:inline">
+          <span className="hidden lg:inline">Nguồn</span>
+          <kbd className="hidden rounded-[4px] border border-border-hairline bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-text-tertiary lg:inline">
             [
           </kbd>
         </button>
@@ -111,9 +122,15 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-expanded={menuOpen}
             aria-haspopup="menu"
-            className="inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 text-[12px] font-medium text-text-primary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay sm:max-w-[340px]"
+            className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 text-[12px] font-medium text-text-primary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay sm:max-w-[260px]"
           >
-            {activeDocument?.format === "pptx" ? (
+            {isDemoMode ? (
+              <BookMarked
+                className="h-3.5 w-3.5 shrink-0 text-accent-amber"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+            ) : activeDocument?.format === "pptx" ? (
               <Presentation
                 className="h-3.5 w-3.5 shrink-0 text-accent-sage"
                 strokeWidth={1.5}
@@ -127,7 +144,11 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
               />
             )}
             <span className="truncate">
-              {activeDocument ? activeDocument.fileName : "Thư viện IndexedDB (0)"}
+              {isDemoMode
+                ? "Instant Demo · MindAtlas"
+                : activeDocument
+                  ? activeDocument.fileName
+                  : "Thư viện IndexedDB (0)"}
             </span>
             <span className="rounded-[4px] bg-surface-subtle px-1 font-mono text-[10px] tabular-nums text-text-tertiary">
               {documents.length}
@@ -154,14 +175,54 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
                 </span>
               </div>
 
+              {/* Instant Demo Entry */}
+              <div className="mt-1 border-b border-border-hairline pb-1.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    loadInstantDemo();
+                  }}
+                  className={`flex w-full items-center gap-2 rounded-[6px] border px-2 py-1.5 text-left transition-colors ${
+                    isDemoMode
+                      ? "border-border-accent bg-accent-amber-soft"
+                      : "border-transparent hover:bg-surface-elevated"
+                  }`}
+                >
+                  <BookMarked
+                    className="h-3.5 w-3.5 shrink-0 text-accent-amber"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[12px] font-medium text-text-primary">
+                        Instant Demo (0 API call)
+                      </span>
+                      {isDemoMode ? (
+                        <Check
+                          className="h-3 w-3 shrink-0 text-accent-amber"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                    </div>
+                    <div className="font-mono text-[10px] text-text-tertiary">
+                      6 slide kiến trúc · 13 nút &amp; trích dẫn 0..1 sẵn sàng
+                    </div>
+                  </div>
+                </button>
+              </div>
+
               {documents.length === 0 ? (
-                <p className="px-2.5 py-4 text-center text-[12px] text-text-tertiary">
-                  Chưa có tài liệu nào. Hãy tải tệp .pdf hoặc .pptx.
+                <p className="px-2.5 py-3 text-center text-[12px] text-text-tertiary">
+                  Chưa có tệp người dùng trong IndexedDB. Hãy tải .pdf hoặc .pptx.
                 </p>
               ) : (
-                <ul className="mt-1 space-y-1">
+                <ul className="mt-1.5 space-y-1">
                   {documents.map((doc) => {
-                    const isActive = doc.id === activeDocument?.id;
+                    const isActive = !isDemoMode && doc.id === activeDocument?.id;
                     return (
                       <li
                         key={doc.id}
@@ -237,17 +298,17 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
         </div>
       </div>
 
-      {/* Right: Parse Status + Cancel + Upload CTA */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Right: Parse Status + Instant Demo + Language + BYOK + Upload CTA */}
+      <div className="flex shrink-0 items-center gap-1.5">
         {isParsing ? (
           <div className="flex items-center gap-2 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 py-1">
             <progress
-              className="studio-progress w-20 sm:w-28"
+              className="studio-progress w-16 sm:w-24"
               value={progressCurrent}
               max={progressTotal}
               aria-label={parseState.progress?.phase ?? "Đang phân tích tài liệu"}
             />
-            <span className="hidden max-w-[160px] truncate font-mono text-[11px] tabular-nums text-text-secondary lg:inline">
+            <span className="hidden max-w-[130px] truncate font-mono text-[11px] tabular-nums text-text-secondary xl:inline">
               {parseState.progress?.phase ?? "Đang phân tích…"}
             </span>
             <span className="font-mono text-[11px] tabular-nums text-accent-amber">
@@ -264,6 +325,61 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
             </button>
           </div>
         ) : null}
+
+        {/* Instant Demo Quick Load Button */}
+        <button
+          type="button"
+          onClick={() => loadInstantDemo()}
+          title="Tải lại Instant Demo (0 API call)"
+          className={`inline-flex h-7 items-center gap-1.5 rounded-[6px] border px-2 text-[12px] font-medium transition-colors duration-100 ${
+            isDemoMode
+              ? "border-border-accent bg-accent-amber-soft text-accent-amber"
+              : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
+          }`}
+        >
+          <BookMarked className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          <span className="hidden md:inline">Instant Demo</span>
+        </button>
+
+        {/* Output Node Language Selector (Auto / Tiếng Việt / English) */}
+        <div className="relative inline-flex items-center">
+          <Globe
+            className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-text-tertiary"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+          <label htmlFor="topbar-language-select" className="sr-only">
+            Ngôn ngữ nút tri thức
+          </label>
+          <select
+            id="topbar-language-select"
+            value={atlasLanguage}
+            onChange={(e) => setAtlasLanguage(e.target.value as AtlasLanguage)}
+            aria-label="Ngôn ngữ nút tri thức"
+            className="h-7 cursor-pointer rounded-[6px] border border-border-default bg-surface-elevated pr-2 pl-7 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-strong hover:text-text-primary"
+          >
+            <option value="auto">Auto</option>
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+
+        {/* BYOK API Key Settings Trigger */}
+        <button
+          type="button"
+          onClick={() => setByokModalOpen(true)}
+          aria-label="Mở cài đặt Gemini API Key (BYOK)"
+          className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
+        >
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              hasByokKey ? "bg-status-success" : "bg-accent-amber"
+            }`}
+            aria-hidden="true"
+          />
+          <KeyRound className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          <span className="hidden sm:inline">API Key</span>
+        </button>
 
         <input
           ref={fileInputRef}
@@ -288,7 +404,8 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
           className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-accent-amber px-2.5 text-[12px] font-medium text-text-on-accent transition-colors duration-100 hover:bg-accent-amber-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Upload className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          <span>Tải PDF / PPTX</span>
+          <span className="hidden sm:inline">Tải PDF / PPTX</span>
+          <span className="sm:hidden">Tải tệp</span>
         </button>
       </div>
     </header>

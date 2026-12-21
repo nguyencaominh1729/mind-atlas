@@ -29,6 +29,7 @@ export function SourceReaderPane() {
   const activeDocument = useAtlasStore((s) => s.activeDocument);
   const activeBlob = useAtlasStore((s) => s.activeBlob);
   const units = useAtlasStore((s) => s.units);
+  const isDemoMode = useAtlasStore((s) => s.isDemoMode);
   const isHydrating = useAtlasStore((s) => s.isHydrating);
   const parseStatus = useAtlasStore((s) => s.parseState.status);
   const softLimitPrompt = useAtlasStore((s) => s.softLimitPrompt);
@@ -38,6 +39,7 @@ export function SourceReaderPane() {
   const anchorPulseNonce = useAtlasStore((s) => s.anchorPulseNonce);
 
   const ingestFile = useAtlasStore((s) => s.ingestFile);
+  const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
   const confirmSoftLimitPrompt = useAtlasStore((s) => s.confirmSoftLimitPrompt);
   const dismissSoftLimitPrompt = useAtlasStore((s) => s.dismissSoftLimitPrompt);
   const setActiveUnitIndex = useAtlasStore((s) => s.setActiveUnitIndex);
@@ -91,6 +93,11 @@ export function SourceReaderPane() {
           <span className="truncate font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-text-secondary">
             {activeDocument ? activeDocument.format.toUpperCase() : "SOURCE READER"}
           </span>
+          {isDemoMode ? (
+            <span className="rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.08em] text-accent-amber">
+              Demo · 0 API
+            </span>
+          ) : null}
         </div>
 
         {activeDocument && units.length > 0 ? (
@@ -219,8 +226,8 @@ export function SourceReaderPane() {
               Đang khôi phục thư viện cục bộ từ IndexedDB…
             </span>
           </div>
-        ) : activeDocument && activeBlob && units.length > 0 ? (
-          activeDocument.format === "pdf" ? (
+        ) : activeDocument && units.length > 0 && (activeDocument.format === "pptx" || activeBlob) ? (
+          activeDocument.format === "pdf" && activeBlob ? (
             <PdfViewer
               key={activeDocument.id}
               blob={activeBlob}
@@ -251,6 +258,7 @@ export function SourceReaderPane() {
             onSelectFile={(file) => {
               void ingestFile(file);
             }}
+            onOpenDemo={() => loadInstantDemo()}
           />
         )}
       </div>

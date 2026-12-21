@@ -1,16 +1,18 @@
 "use client";
 
-import { FileText, Presentation, ShieldCheck, Upload } from "lucide-react";
+import { BookMarked, FileText, Presentation, ShieldCheck, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
 interface DocumentDropzoneProps {
   disabled?: boolean;
   onSelectFile: (file: File) => void;
+  onOpenDemo?: () => void;
 }
 
 export function DocumentDropzone({
   disabled = false,
   onSelectFile,
+  onOpenDemo,
 }: DocumentDropzoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -113,7 +115,7 @@ export function DocumentDropzone({
           }}
         />
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-5 flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             disabled={disabled}
@@ -124,7 +126,23 @@ export function DocumentDropzone({
             Chọn tệp .pdf / .pptx
           </button>
 
-          <span className="font-mono text-[11px] tabular-nums text-text-tertiary">
+          {onOpenDemo ? (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onOpenDemo}
+              className="inline-flex min-h-9 items-center gap-2 rounded-[6px] border border-border-default bg-surface-base px-3.5 py-2 text-[13px] font-medium text-text-primary transition-colors duration-100 hover:border-border-accent hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <BookMarked
+                className="h-4 w-4 text-accent-amber"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              Mở Instant Demo (0 API)
+            </button>
+          ) : null}
+
+          <span className="w-full font-mono text-[11px] tabular-nums text-text-tertiary">
             Tối đa 25 MB · Hỗ trợ chọn dải trang
           </span>
         </div>
