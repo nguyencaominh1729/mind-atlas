@@ -2,6 +2,7 @@ import type { AnalyzeMode, FreeTrialQuota } from "@/lib/ai/schemas";
 
 export const FREE_TRIAL_DAILY_GENERATE_LIMIT = 3;
 export const FREE_TRIAL_DAILY_EXPAND_LIMIT = 5;
+export const FREE_TRIAL_DAILY_OCR_PAGES_LIMIT = 10;
 export const FREE_TRIAL_MAX_UNITS = 20;
 
 const RATE_LIMIT_TTL_SECONDS = 86_400;
@@ -9,6 +10,7 @@ const KEY_PREFIX = "mindatlas:rl";
 const MAX_IP_LENGTH = 64;
 
 export type RateLimitBackend = "upstash" | "memory";
+type RateLimitBucket = AnalyzeMode | "ocr";
 
 export interface RateLimitOptions {
   now?: () => Date;
@@ -23,6 +25,16 @@ export interface ConsumeFreeTrialQuotaResult {
   remaining: number;
   resetAt: string;
   maxFreeUnits: number;
+  backend: RateLimitBackend;
+}
+
+export interface ConsumeFreeTrialOcrQuotaResult {
+  allowed: boolean;
+  requestedPages: number;
+  used: number;
+  limit: number;
+  remaining: number;
+  resetAt: string;
   backend: RateLimitBackend;
 }
 
@@ -75,6 +87,7 @@ function parsePositiveIntEnv(raw: string | undefined, fallback: number): number 
 export function getFreeTrialLimits(): {
   limitGenerate: number;
   limitExpand: number;
+  limitOcrPages: number;
   maxFreeUnits: number;
 } {
   return {
@@ -85,6 +98,10 @@ export function getFreeTrialLimits(): {
     limitExpand: parsePositiveIntEnv(
       process.env.FREE_TRIAL_DAILY_EXPAND_LIMIT,
       FREE_TRIAL_DAILY_EXPAND_LIMIT,
+    ),
+    limitOcrPages: parsePositiveIntEnv(
+      process.env.FREE_TRIAL_DAILY_OCR_PAGES_LIMIT,
+      FREE_TRIAL_DAILY_OCR_PAGES_LIMIT,
     ),
     maxFreeUnits: parsePositiveIntEnv(
       process.env.FREE_TRIAL_MAX_UNITS,
@@ -148,11 +165,11 @@ function getUtcDayWindow(now: Date): { dateKey: string; resetAt: string } {
 
 function buildRateLimitKey(
   ip: string,
-  mode: AnalyzeMode,
+  bucket: RateLimitBucket,
   dateKey: string,
 ): string {
   const safeIp = sanitizeIpSegment(ip) ?? "unknown";
-  return `${KEY_PREFIX}:${safeIp}:${mode}:${dateKey}`;
+  return `${KEY_PREFIX}:${safeIp}:${bucket}:${dateKey}`;
 }
 
 function resolveUpstashConfig(): UpstashConfig | null {
@@ -229,20 +246,22 @@ function consumeMemoryCount(
   key: string,
   todayKey: string,
   limit: number,
+  amount = 1,
 ): { allowed: boolean; used: number; remaining: number } {
   const state = pruneExpiredMemoryEntries(todayKey);
   const entry = state.entries.get(key);
   const current = entry && entry.dateKey === todayKey ? entry.count : 0;
+  const delta = Math.max(1, Math.floor(amount));
 
-  if (current >= limit) {
+  if (current + delta > limit) {
     return {
       allowed: false,
       used: current,
-      remaining: 0,
+      remaining: Math.max(0, limit - current),
     };
   }
 
-  const next = current + 1;
+  const next = current + delta;
   state.entries.set(key, { count: next, dateKey: todayKey });
   return {
     allowed: true,
@@ -261,15 +280,18 @@ export async function getFreeTrialQuota(
 ): Promise<FreeTrialQuota> {
   const now = options?.now ? options.now() : new Date();
   const { dateKey, resetAt } = getUtcDayWindow(now);
-  const { limitGenerate, limitExpand, maxFreeUnits } = getFreeTrialLimits();
+  const { limitGenerate, limitExpand, limitOcrPages, maxFreeUnits } =
+    getFreeTrialLimits();
   const freeTrialEnabled = isServerFreeTrialEnabled();
 
   const initialKey = buildRateLimitKey(ip, "initial", dateKey);
   const expandKey = buildRateLimitKey(ip, "expand", dateKey);
+  const ocrKey = buildRateLimitKey(ip, "ocr", dateKey);
 
   const upstash = resolveUpstashConfig();
   let usedGenerate = 0;
   let usedExpand = 0;
+  let usedOcrPages = 0;
 
   if (upstash) {
     try {
@@ -279,19 +301,23 @@ export async function getFreeTrialQuota(
         [
           ["GET", initialKey],
           ["GET", expandKey],
+          ["GET", ocrKey],
         ],
         fetchFn,
       );
       usedGenerate = parseRedisCount(results[0]?.result);
       usedExpand = parseRedisCount(results[1]?.result);
+      usedOcrPages = parseRedisCount(results[2]?.result);
     } catch {
       // Fall back to in-memory counts if Upstash is transiently unreachable
       usedGenerate = readMemoryCount(initialKey, dateKey);
       usedExpand = readMemoryCount(expandKey, dateKey);
+      usedOcrPages = readMemoryCount(ocrKey, dateKey);
     }
   } else {
     usedGenerate = readMemoryCount(initialKey, dateKey);
     usedExpand = readMemoryCount(expandKey, dateKey);
+    usedOcrPages = readMemoryCount(ocrKey, dateKey);
   }
 
   return {
@@ -300,6 +326,8 @@ export async function getFreeTrialQuota(
     limitGenerate,
     remainingExpand: Math.max(0, limitExpand - usedExpand),
     limitExpand,
+    remainingOcrPages: Math.max(0, limitOcrPages - usedOcrPages),
+    limitOcrPages,
     maxFreeUnits,
     resetAt,
   };
@@ -359,6 +387,86 @@ export async function consumeFreeTrialQuota(
     remaining: mem.remaining,
     resetAt,
     maxFreeUnits,
+    backend: "memory",
+  };
+}
+
+/**
+ * Atomically checks and consumes `pageCount` daily Free Trial OCR pages for `ip`.
+ * If requesting `pageCount` would exceed `limitOcrPages`, the request is rejected
+ * without draining the user's remaining pages (`DECRBY` rollback on Upstash).
+ */
+export async function consumeFreeTrialOcrQuota(
+  ip: string,
+  pageCount: number,
+  options?: RateLimitOptions,
+): Promise<ConsumeFreeTrialOcrQuotaResult> {
+  const now = options?.now ? options.now() : new Date();
+  const { dateKey, resetAt } = getUtcDayWindow(now);
+  const { limitOcrPages } = getFreeTrialLimits();
+  const requestedPages = Math.max(1, Math.floor(pageCount));
+  const key = buildRateLimitKey(ip, "ocr", dateKey);
+
+  const upstash = resolveUpstashConfig();
+  if (upstash) {
+    try {
+      const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+      const results = await executeUpstashPipeline(
+        upstash,
+        [
+          ["INCRBY", key, requestedPages],
+          ["EXPIRE", key, RATE_LIMIT_TTL_SECONDS],
+        ],
+        fetchFn,
+      );
+      const nextUsed = parseRedisCount(results[0]?.result);
+      if (nextUsed <= limitOcrPages) {
+        return {
+          allowed: true,
+          requestedPages,
+          used: nextUsed,
+          limit: limitOcrPages,
+          remaining: Math.max(0, limitOcrPages - nextUsed),
+          resetAt,
+          backend: "upstash",
+        };
+      }
+
+      // Roll back the over-limit increment so remaining pages are preserved intact
+      let restoredUsed = Math.max(0, nextUsed - requestedPages);
+      try {
+        const rollback = await executeUpstashPipeline(
+          upstash,
+          [["DECRBY", key, requestedPages]],
+          fetchFn,
+        );
+        restoredUsed = parseRedisCount(rollback[0]?.result);
+      } catch {
+        // Keep computed pre-increment count if rollback network call fails
+      }
+
+      return {
+        allowed: false,
+        requestedPages,
+        used: restoredUsed,
+        limit: limitOcrPages,
+        remaining: Math.max(0, limitOcrPages - restoredUsed),
+        resetAt,
+        backend: "upstash",
+      };
+    } catch {
+      // Graceful fallback to in-memory limiter if Upstash REST fails
+    }
+  }
+
+  const mem = consumeMemoryCount(key, dateKey, limitOcrPages, requestedPages);
+  return {
+    allowed: mem.allowed,
+    requestedPages,
+    used: mem.used,
+    limit: limitOcrPages,
+    remaining: mem.remaining,
+    resetAt,
     backend: "memory",
   };
 }

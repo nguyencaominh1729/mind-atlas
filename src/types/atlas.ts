@@ -91,6 +91,10 @@ export interface DocumentUnit {
   spans: TextSpanGeometry[];
   /** Optional slide image placements (metadata only; bytes remain in documentBlobs) */
   media?: SlideMediaPlacement[];
+  /** Whether this PDF unit was detected as a scanned image page without a usable text layer */
+  isScanned?: boolean;
+  /** Whether this PDF unit has already been processed via Gemini Vision OCR */
+  ocrProcessed?: boolean;
 }
 
 export interface DocumentOutlineItem {
@@ -119,6 +123,10 @@ export interface AtlasDocument {
   updatedAt: number;
   /** Lightweight document outline / table of contents extracted client-side */
   outline: DocumentOutlineItem[];
+  /** Optional v1.4 flag indicating whether the source PDF contains scanned pages */
+  isScanned?: boolean;
+  /** Optional v1.4 flag indicating whether detected scanned pages have completed OCR */
+  ocrProcessed?: boolean;
 }
 
 export type AtlasNodeKind =
@@ -289,6 +297,8 @@ export const documentUnitSchema = z.object({
   speakerNotes: z.string().optional(),
   spans: z.array(textSpanGeometrySchema),
   media: z.array(slideMediaPlacementSchema).optional(),
+  isScanned: z.boolean().optional(),
+  ocrProcessed: z.boolean().optional(),
 });
 
 export const documentOutlineItemSchema = z.object({
@@ -314,6 +324,8 @@ export const atlasDocumentSchema = z.object({
   createdAt: z.number().finite(),
   updatedAt: z.number().finite(),
   outline: z.array(documentOutlineItemSchema),
+  isScanned: z.boolean().optional(),
+  ocrProcessed: z.boolean().optional(),
 });
 
 export const atlasNodeKindSchema = z.enum([

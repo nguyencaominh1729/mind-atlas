@@ -137,9 +137,20 @@ function PdfPageStage({
       className="flex flex-col items-center gap-1.5"
     >
       <div className="flex w-full max-w-full items-center justify-between px-1">
-        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary tabular-nums">
-          P. {String(unit.unitIndex).padStart(2, "0")}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary tabular-nums">
+            P. {String(unit.unitIndex).padStart(2, "0")}
+          </span>
+          {unit.ocrProcessed ? (
+            <span
+              data-testid="pdf-page-ocr-badge"
+              title="Trang đã được nhận diện chữ (OCR) bằng Gemini Vision"
+              className="rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase leading-none tracking-[0.08em] text-accent-amber"
+            >
+              OCR
+            </span>
+          ) : null}
+        </div>
         {unit.heading ? (
           <span className="max-w-[75%] truncate text-[11px] text-text-tertiary">
             {unit.heading}

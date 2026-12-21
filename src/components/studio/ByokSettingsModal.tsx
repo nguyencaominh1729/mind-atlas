@@ -194,7 +194,7 @@ export function ByokSettingsModal() {
                 {hasByokKey && maskedByokKey
                   ? `Khóa hiện tại: ${maskedByokKey} · Không giới hạn lượt & trang`
                   : freeTrialQuota?.freeTrialEnabled
-                    ? `Còn ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} lượt tạo · ${freeTrialQuota.remainingExpand}/${freeTrialQuota.limitExpand} đào sâu · Tối đa ${freeTrialQuota.maxFreeUnits} trang/lượt`
+                    ? `Còn ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} lượt tạo · ${freeTrialQuota.remainingExpand}/${freeTrialQuota.limitExpand} đào sâu · ${freeTrialQuota.remainingOcrPages}/${freeTrialQuota.limitOcrPages} trang OCR · Tối đa ${freeTrialQuota.maxFreeUnits} trang/lượt`
                     : "Instant Demo vẫn hoạt động với 0 lệnh gọi API"}
               </div>
             </div>

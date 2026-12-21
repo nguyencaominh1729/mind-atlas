@@ -273,6 +273,8 @@ export const freeTrialQuotaSchema = z.object({
   limitGenerate: z.number().int().min(0),
   remainingExpand: z.number().int().min(0),
   limitExpand: z.number().int().min(0),
+  remainingOcrPages: z.number().int().min(0).default(10),
+  limitOcrPages: z.number().int().min(0).default(10),
   maxFreeUnits: z.number().int().min(1),
   resetAt: z.string().min(1),
 });

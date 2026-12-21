@@ -24,6 +24,7 @@ import {
   Plus,
   Presentation,
   Redo2,
+  ScanText,
   Search,
   Trash2,
   Undo2,
@@ -33,6 +34,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ZOOM_TIER_META, type ZoomTier } from "@/lib/layout/semantic-zoom";
+import { detectScannedUnits } from "@/lib/parsers/scan-detector";
 import {
   normalizeVietnameseText,
   searchAtlasNodes,
@@ -53,6 +55,7 @@ type PaletteAction =
   | { type: "select-doc"; documentId: string }
   | { type: "zoom-tier"; tier: ZoomTier }
   | { type: "generate" }
+  | { type: "ocr-pdf" }
   | { type: "expand"; nodeId: string }
   | { type: "fit" }
   | { type: "relayout" }
@@ -88,6 +91,7 @@ interface PaletteItem {
     | "pdf"
     | "pptx"
     | "generate"
+    | "ocr"
     | "expand"
     | "fit"
     | "relayout"
@@ -153,11 +157,13 @@ export function CommandPalette({
 
   const documents = useAtlasStore((s) => s.documents);
   const activeDocument = useAtlasStore((s) => s.activeDocument);
+  const activeBlob = useAtlasStore((s) => s.activeBlob);
   const units = useAtlasStore((s) => s.units);
   const graph = useAtlasStore((s) => s.graph);
   const isDemoMode = useAtlasStore((s) => s.isDemoMode);
   const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
   const synthesisStatus = useAtlasStore((s) => s.synthesisState.status);
+  const ocrStatus = useAtlasStore((s) => s.ocrState.status);
   const canUndo = useAtlasStore((s) => s.graphHistory.past.length > 0);
   const canRedo = useAtlasStore((s) => s.graphHistory.future.length > 0);
 
@@ -166,6 +172,7 @@ export function CommandPalette({
   const selectDocument = useAtlasStore((s) => s.selectDocument);
   const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
   const generateAtlas = useAtlasStore((s) => s.generateAtlas);
+  const runPdfOcr = useAtlasStore((s) => s.runPdfOcr);
   const expandNode = useAtlasStore((s) => s.expandNode);
   const requestCanvasFit = useAtlasStore((s) => s.requestCanvasFit);
   const requestCanvasZoomTier = useAtlasStore((s) => s.requestCanvasZoomTier);
@@ -285,8 +292,13 @@ export function CommandPalette({
     [graph, selectedNodeId],
   );
   const isStreaming = synthesisStatus === "streaming";
+  const isOcrRunning = ocrStatus === "running";
   const hasGraphNodes = (graph?.nodes.length ?? 0) > 0;
   const hasUnits = Boolean(activeDocument && units.length > 0);
+  const scannedPageCount = useMemo(() => {
+    if (activeDocument?.format !== "pdf" || units.length === 0) return 0;
+    return detectScannedUnits(units).scannedIndices.length;
+  }, [activeDocument?.format, units]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const normalizedQuery = normalizeVietnameseText(query);
@@ -452,6 +464,26 @@ export function CommandPalette({
         icon: "generate",
         disabled: !hasUnits || isStreaming,
         action: { type: "generate" },
+      },
+      {
+        id: "cmd:ocr-pdf",
+        group: "actions",
+        title: "OCR trang PDF scan",
+        subtitle:
+          activeDocument?.format === "pdf" && activeBlob
+            ? scannedPageCount > 0
+              ? `Nhận diện chữ cho ${scannedPageCount} trang ảnh scan bằng Gemini Vision`
+              : "Tất cả trang PDF hiện tại đã có lớp chữ (hoặc đã OCR)"
+            : "Mở tệp PDF có trang ảnh scan để nhận diện chữ bằng Gemini Vision",
+        meta: scannedPageCount > 0 ? `${scannedPageCount} trang` : undefined,
+        keywords: "ocr scan pdf anh nhan dien chu gemini vision",
+        icon: "ocr",
+        disabled:
+          activeDocument?.format !== "pdf" ||
+          !activeBlob ||
+          scannedPageCount === 0 ||
+          isOcrRunning,
+        action: { type: "ocr-pdf" },
       },
       {
         id: "cmd:expand",
@@ -621,10 +653,13 @@ export function CommandPalette({
     isDemoMode,
     documents,
     activeDocument,
+    activeBlob,
     selectedNode,
     hasGraphNodes,
     hasUnits,
     isStreaming,
+    isOcrRunning,
+    scannedPageCount,
     synthesisStatus,
     canUndo,
     canRedo,
@@ -659,6 +694,9 @@ export function CommandPalette({
           break;
         case "generate":
           void generateAtlas({ mode: "initial" });
+          break;
+        case "ocr-pdf":
+          void runPdfOcr();
           break;
         case "expand":
           if (action.nodeId) void expandNode(action.nodeId);
@@ -730,6 +768,7 @@ export function CommandPalette({
       selectDocument,
       requestCanvasZoomTier,
       generateAtlas,
+      runPdfOcr,
       expandNode,
       requestCanvasFit,
       relayoutGraph,
@@ -850,6 +889,8 @@ export function CommandPalette({
         return <FileText className="h-3.5 w-3.5 shrink-0 text-accent-sand" strokeWidth={1.5} aria-hidden="true" />;
       case "generate":
         return <Play className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "ocr":
+        return <ScanText className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
       case "expand":
         return <GitBranchPlus className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
       case "fit":

@@ -42,6 +42,7 @@ import {
   saveImportedWorkspace,
   setLastActiveDocumentId,
   touchDocument,
+  updateDocumentUnits,
 } from "@/lib/db";
 import {
   createInstantDemoBundle,
@@ -95,8 +96,11 @@ import {
   computeVisibleGraph,
   toggleCollapsedNodeId,
 } from "@/lib/layout/subtree";
+import { detectDocumentLanguage } from "@/lib/parsers/geometry";
+import { PdfOcrError, runPdfOcrPipeline } from "@/lib/parsers/pdf-ocr-client";
 import { inspectPdfMetadata, parsePdfDocument } from "@/lib/parsers/pdf-parser";
 import { inspectPptxMetadata, parsePptxDocument } from "@/lib/parsers/pptx-parser";
+import { detectScannedUnits } from "@/lib/parsers/scan-detector";
 import type {
   AtlasDocument,
   AtlasEdgeRelation,
@@ -123,6 +127,25 @@ export interface ParseState {
   fileName?: string;
   progress?: ParseProgress;
   error?: string;
+  abortController: AbortController | null;
+}
+
+export type OcrLifecycleStatus =
+  | "idle"
+  | "running"
+  | "complete"
+  | "error"
+  | "cancelled";
+
+export interface OcrState {
+  status: OcrLifecycleStatus;
+  documentId: string | null;
+  completed: number;
+  total: number;
+  currentPages: number[];
+  phase?: string;
+  errorCode?: AnalyzeErrorCode;
+  errorMessage?: string;
   abortController: AbortController | null;
 }
 
@@ -222,6 +245,7 @@ interface AtlasStoreState {
   canvasFocusTarget: CanvasFocusTarget | null;
   canvasCommand: CanvasCommand | null;
   parseState: ParseState;
+  ocrState: OcrState;
   synthesisState: SynthesisState;
   expandingNodeId: string | null;
   softLimitPrompt: SoftLimitPrompt | null;
@@ -295,6 +319,8 @@ interface AtlasStoreState {
   fetchFreeTrialQuota: () => Promise<void>;
   generateAtlas: (options?: GenerateAtlasOptions) => Promise<void>;
   expandNode: (focusNodeId: string) => Promise<void>;
+  runPdfOcr: (options?: { unitIndices?: number[] }) => Promise<void>;
+  cancelPdfOcr: () => void;
   exportWorkspaceJson: () => boolean;
   exportWorkspaceMarkdown: () => boolean;
   exportWorkspaceSvg: () => boolean;
@@ -516,6 +542,17 @@ function countGroundedAnchors(graph: AtlasGraphRecord | null): number {
   return total;
 }
 
+function buildIdleOcrState(documentId: string | null = null): OcrState {
+  return {
+    status: "idle",
+    documentId,
+    completed: 0,
+    total: 0,
+    currentPages: [],
+    abortController: null,
+  };
+}
+
 function buildIdleSynthesisState(graph: AtlasGraphRecord | null): SynthesisState {
   return {
     status: graph && graph.nodes.length > 0 ? "complete" : "idle",
@@ -549,6 +586,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   canvasFocusTarget: null,
   canvasCommand: null,
   parseState: { status: "idle", abortController: null },
+  ocrState: buildIdleOcrState(null),
   synthesisState: buildIdleSynthesisState(null),
   expandingNodeId: null,
   softLimitPrompt: null,
@@ -686,6 +724,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
 
   loadInstantDemo: async (options) => {
     get().parseState.abortController?.abort();
+    get().ocrState.abortController?.abort();
     get().synthesisState.abortController?.abort();
     cancelPendingGraphPersist();
 
@@ -727,6 +766,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       zoomTier: resolveZoomTier(normalizedDemoGraph.viewport.zoom),
       softLimitPrompt: null,
       parseState: { status: "idle", abortController: null },
+      ocrState: buildIdleOcrState(demo.document.id),
       synthesisState: buildIdleSynthesisState(normalizedDemoGraph),
       expandingNodeId: null,
       activeUnitIndex: demo.units[0]?.unitIndex ?? 1,
@@ -757,8 +797,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       return;
     }
 
-    // Cancel any previous in-flight parse or synthesis cleanly
+    // Cancel any previous in-flight parse, OCR, or synthesis cleanly
     get().parseState.abortController?.abort();
+    get().ocrState.abortController?.abort();
     get().synthesisState.abortController?.abort();
 
     const abortController = new AbortController();
@@ -824,6 +865,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           editingNodeId: null,
           graphHistory: createGraphHistory(),
           parseState: { status: "idle", abortController: null },
+          ocrState: buildIdleOcrState(freshDoc.id),
           synthesisState: buildIdleSynthesisState(normalizedExistingGraph),
           expandingNodeId: null,
           notice: nextNotice(
@@ -924,6 +966,12 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         parsed.units[0]?.heading ||
         stripFileExtension(file.name);
 
+      const scanDetection =
+        detected.format === "pdf" ? detectScannedUnits(parsed.units) : null;
+      const hasScannedPages = Boolean(
+        scanDetection && scanDetection.scannedIndices.length > 0,
+      );
+
       const atlasDoc: AtlasDocument = {
         id: docId,
         title,
@@ -938,6 +986,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         createdAt: existing ? existing.createdAt : now,
         updatedAt: now,
         outline: parsed.outline,
+        ...(hasScannedPages ? { isScanned: true, ocrProcessed: false } : {}),
       };
 
       const blob = new Blob([buffer], { type: detected.mimeType });
@@ -977,6 +1026,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         editingNodeId: null,
         graphHistory: createGraphHistory(),
         parseState: { status: "idle", abortController: null },
+        ocrState: buildIdleOcrState(atlasDoc.id),
         synthesisState: buildIdleSynthesisState(normalizedExistingGraph),
         expandingNodeId: null,
         notice: nextNotice(
@@ -1035,6 +1085,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
 
   selectDocument: async (documentId: string) => {
     try {
+      get().ocrState.abortController?.abort();
       get().synthesisState.abortController?.abort();
       cancelPendingGraphPersist();
 
@@ -1073,6 +1124,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         selectedEdgeId: null,
         editingNodeId: null,
         graphHistory: createGraphHistory(),
+        ocrState: buildIdleOcrState(freshDoc.id),
         synthesisState: buildIdleSynthesisState(normalizedGraph),
         expandingNodeId: null,
       });
@@ -1087,6 +1139,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     try {
       const target = get().documents.find((d) => d.id === documentId);
       if (get().activeDocumentId === documentId) {
+        get().ocrState.abortController?.abort();
         get().synthesisState.abortController?.abort();
         cancelPendingGraphPersist();
       }
@@ -1125,6 +1178,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             selectedEdgeId: null,
             editingNodeId: null,
             graphHistory: createGraphHistory(),
+            ocrState: buildIdleOcrState(nextDoc.id),
             synthesisState: buildIdleSynthesisState(normalizedNextGraph),
             expandingNodeId: null,
             notice: nextNotice(
@@ -1150,6 +1204,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             selectedEdgeId: null,
             editingNodeId: null,
             graphHistory: createGraphHistory(),
+            ocrState: buildIdleOcrState(null),
             synthesisState: buildIdleSynthesisState(null),
             expandingNodeId: null,
             notice: nextNotice(
@@ -3162,6 +3217,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         zoomTier: resolveZoomTier(importedGraph.viewport.zoom),
         softLimitPrompt: null,
         parseState: { status: "idle", abortController: null },
+        ocrState: buildIdleOcrState(importedDoc.id),
         synthesisState: buildIdleSynthesisState(importedGraph),
         expandingNodeId: null,
         activeUnitIndex: importedUnits[0]?.unitIndex ?? 1,
@@ -3190,6 +3246,261 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       });
       return false;
     }
+  },
+
+  runPdfOcr: async (options?: { unitIndices?: number[] }) => {
+    const { activeDocument, activeBlob, units, atlasLanguage } = get();
+    if (!activeDocument || activeDocument.format !== "pdf" || !activeBlob) {
+      set({
+        notice: nextNotice(
+          "warning",
+          "Hãy mở một tệp PDF gốc để chạy nhận diện chữ (OCR) bằng Gemini Vision.",
+        ),
+      });
+      return;
+    }
+
+    const detected = detectScannedUnits(units);
+    const targetUnitIndices =
+      options?.unitIndices && options.unitIndices.length > 0
+        ? options.unitIndices
+        : detected.scannedIndices;
+
+    if (targetUnitIndices.length === 0) {
+      set({
+        notice: nextNotice(
+          "info",
+          "Tất cả trang của tệp PDF này đã có lớp chữ (hoặc đã được OCR).",
+        ),
+      });
+      return;
+    }
+
+    get().ocrState.abortController?.abort();
+    const abortController = new AbortController();
+    const targetDocumentId = activeDocument.id;
+    const apiKey = getStoredGeminiApiKey();
+
+    set({
+      ocrState: {
+        status: "running",
+        documentId: targetDocumentId,
+        completed: 0,
+        total: targetUnitIndices.length,
+        currentPages: [],
+        phase: `Đang khởi tạo OCR cho ${targetUnitIndices.length} trang…`,
+        abortController,
+      },
+    });
+
+    try {
+      const result = await runPdfOcrPipeline({
+        blob: activeBlob,
+        units,
+        targetUnitIndices,
+        apiKey,
+        language: atlasLanguage,
+        signal: abortController.signal,
+        onProgress: (progress) => {
+          set((state) => {
+            if (state.ocrState.abortController !== abortController) {
+              return state;
+            }
+            return {
+              ocrState: {
+                ...state.ocrState,
+                status: "running",
+                completed: progress.completed,
+                total: progress.total,
+                currentPages: progress.currentUnitIndices,
+                phase: progress.phase,
+              },
+            };
+          });
+        },
+        onBatchComplete: async (batchUpdatedUnits, meta) => {
+          const currentState = get();
+          if (currentState.activeDocumentId !== targetDocumentId) {
+            // Still persist completed OCR pages to Dexie even if user switched document
+            await updateDocumentUnits(targetDocumentId, batchUpdatedUnits, {
+              isScanned: true,
+            });
+            return;
+          }
+
+          const updatedMap = new Map<number, DocumentUnit>();
+          for (const u of currentState.units) {
+            updatedMap.set(u.unitIndex, u);
+          }
+          for (const u of batchUpdatedUnits) {
+            updatedMap.set(u.unitIndex, u);
+          }
+          const mergedUnits = Array.from(updatedMap.values()).sort(
+            (a, b) => a.unitIndex - b.unitIndex,
+          );
+
+          const remainingAfterBatch = detectScannedUnits(mergedUnits).scannedIndices;
+          const sampleText = mergedUnits
+            .filter((u) => u.plainText.length > 0)
+            .slice(0, 8)
+            .map((u) => u.plainText.slice(0, 500))
+            .join("\n");
+          const detectedLanguage =
+            sampleText.length > 0
+              ? detectDocumentLanguage(sampleText)
+              : currentState.activeDocument?.language ?? "en";
+
+          const docPatch = {
+            isScanned: true,
+            ocrProcessed: remainingAfterBatch.length === 0,
+            language: detectedLanguage,
+          };
+
+          await updateDocumentUnits(targetDocumentId, batchUpdatedUnits, docPatch);
+
+          const now = Date.now();
+          set((state) => {
+            if (state.activeDocumentId !== targetDocumentId || !state.activeDocument) {
+              return state;
+            }
+            const nextDoc: AtlasDocument = {
+              ...state.activeDocument,
+              ...docPatch,
+              updatedAt: now,
+            };
+            const nextDocuments = state.documents.map((doc) =>
+              doc.id === targetDocumentId ? nextDoc : doc,
+            );
+            const nextQuota =
+              meta.remainingOcrPages !== undefined && state.freeTrialQuota
+                ? {
+                    ...state.freeTrialQuota,
+                    remainingOcrPages: meta.remainingOcrPages,
+                  }
+                : state.freeTrialQuota;
+
+            return {
+              units: mergedUnits,
+              activeDocument: nextDoc,
+              documents: nextDocuments,
+              freeTrialQuota: nextQuota,
+            };
+          });
+        },
+      });
+
+      if (!apiKey) {
+        void get().fetchFreeTrialQuota();
+      }
+
+      if (result.aborted) {
+        set((state) => ({
+          ocrState:
+            state.ocrState.abortController === abortController
+              ? {
+                  ...state.ocrState,
+                  status: "cancelled",
+                  completed: result.processedCount,
+                  total: result.totalTargetCount,
+                  currentPages: [],
+                  phase: undefined,
+                  abortController: null,
+                }
+              : state.ocrState,
+          notice: nextNotice(
+            "warning",
+            result.processedCount > 0
+              ? `Đã hủy OCR. Đã lưu kết quả ${result.processedCount}/${result.totalTargetCount} trang vào IndexedDB.`
+              : "Đã hủy quá trình nhận diện chữ (OCR).",
+          ),
+        }));
+        return;
+      }
+
+      set((state) => ({
+        ocrState:
+          state.ocrState.abortController === abortController
+            ? {
+                ...state.ocrState,
+                status: "complete",
+                completed: result.processedCount,
+                total: result.totalTargetCount,
+                currentPages: [],
+                phase: undefined,
+                abortController: null,
+              }
+            : state.ocrState,
+        notice: nextNotice(
+          "success",
+          `Đã OCR xong ${result.processedCount} trang bằng Gemini Vision và lưu vào IndexedDB. Bạn có thể bôi đen chữ hoặc bấm Generate Atlas ngay.`,
+        ),
+      }));
+    } catch (error) {
+      if (!apiKey) {
+        void get().fetchFreeTrialQuota();
+      }
+
+      if (error instanceof PdfOcrError) {
+        const shouldPromptByok =
+          error.code === "FREE_QUOTA_EXCEEDED" ||
+          error.code === "MISSING_API_KEY" ||
+          error.code === "INVALID_API_KEY";
+
+        set((state) => ({
+          ocrState:
+            state.ocrState.abortController === abortController
+              ? {
+                  ...state.ocrState,
+                  status: "error",
+                  currentPages: [],
+                  phase: undefined,
+                  errorCode: error.code,
+                  errorMessage: error.message,
+                  abortController: null,
+                }
+              : state.ocrState,
+          freeTrialQuota:
+            error.remainingOcrPages !== undefined && state.freeTrialQuota
+              ? {
+                  ...state.freeTrialQuota,
+                  remainingOcrPages: error.remainingOcrPages,
+                }
+              : state.freeTrialQuota,
+          notice: nextNotice(
+            error.code === "FREE_QUOTA_EXCEEDED" ? "warning" : "error",
+            error.message,
+            shouldPromptByok
+              ? { label: "Nhập API Key (BYOK)", type: "open-byok" }
+              : undefined,
+          ),
+        }));
+        return;
+      }
+
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Không thể hoàn tất nhận diện chữ (OCR) cho tệp PDF này.";
+      set((state) => ({
+        ocrState:
+          state.ocrState.abortController === abortController
+            ? {
+                ...state.ocrState,
+                status: "error",
+                currentPages: [],
+                phase: undefined,
+                errorCode: "MODEL_ERROR",
+                errorMessage: message,
+                abortController: null,
+              }
+            : state.ocrState,
+        notice: nextNotice("error", message),
+      }));
+    }
+  },
+
+  cancelPdfOcr: () => {
+    get().ocrState.abortController?.abort();
   },
 
   stopSynthesis: () => {

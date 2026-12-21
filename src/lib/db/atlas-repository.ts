@@ -277,6 +277,35 @@ export async function touchDocument(documentId: string): Promise<void> {
   await db.documents.update(documentId, { updatedAt: Date.now() });
 }
 
+/**
+ * Atomically merges updated DocumentUnit rows (e.g. post-OCR text/spans) into
+ * Dexie IndexedDB and updates document metadata so page reload (F5) never
+ * requires re-running OCR on the same document.
+ */
+export async function updateDocumentUnits(
+  documentId: string,
+  units: readonly DocumentUnit[],
+  docPatch?: Partial<
+    Pick<AtlasDocument, "language" | "isScanned" | "ocrProcessed" | "title">
+  >,
+): Promise<void> {
+  const validUnits: StoredDocumentUnit[] = units.map((unit) => ({
+    ...documentUnitSchema.parse(unit),
+    documentId,
+  }));
+
+  const db = getAtlasDb();
+  await db.transaction("rw", [db.documents, db.documentUnits], async () => {
+    if (validUnits.length > 0) {
+      await db.documentUnits.bulkPut(validUnits);
+    }
+    await db.documents.update(documentId, {
+      ...(docPatch ?? {}),
+      updatedAt: Date.now(),
+    });
+  });
+}
+
 export async function deleteDocument(documentId: string): Promise<void> {
   const db = getAtlasDb();
   await db.transaction(

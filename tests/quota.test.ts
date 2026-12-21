@@ -168,6 +168,8 @@ describe("v1.1 Public Free Trial — IP extraction & rate limiter", () => {
       limitGenerate: 3,
       remainingExpand: 5,
       limitExpand: 5,
+      remainingOcrPages: 10,
+      limitOcrPages: 10,
       maxFreeUnits: 20,
       resetAt: "2026-12-22T00:00:00.000Z",
     });
@@ -296,6 +298,7 @@ describe("v1.1 Public Free Trial — IP extraction & rate limiter", () => {
     expect(lastCall?.commands).toEqual([
       ["GET", "mindatlas:rl:203.0.113.77:initial:2026-12-21"],
       ["GET", "mindatlas:rl:203.0.113.77:expand:2026-12-21"],
+      ["GET", "mindatlas:rl:203.0.113.77:ocr:2026-12-21"],
     ]);
   });
 

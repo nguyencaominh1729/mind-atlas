@@ -1,16 +1,21 @@
 "use client";
 
 import {
+  AlertCircle,
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   Compass,
   Eraser,
   FileText,
+  KeyRound,
+  Loader2,
   Minus,
   Plus,
   Presentation,
   RotateCcw,
+  ScanText,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DocumentDropzone } from "@/components/reader/DocumentDropzone";
@@ -19,6 +24,7 @@ import { PptxSlideViewer } from "@/components/reader/PptxSlideViewer";
 import { SoftLimitRangePanel } from "@/components/reader/SoftLimitRangePanel";
 import { MIN_SOURCE_SELECTION_LENGTH } from "@/lib/graph/mutations";
 import { mergeLineRects, normalizeRect } from "@/lib/parsers/geometry";
+import { detectScannedUnits } from "@/lib/parsers/scan-detector";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type {
   AtlasFlowNode,
@@ -115,6 +121,9 @@ export function SourceReaderPane() {
   const isDemoMode = useAtlasStore((s) => s.isDemoMode);
   const isHydrating = useAtlasStore((s) => s.isHydrating);
   const parseStatus = useAtlasStore((s) => s.parseState.status);
+  const ocrState = useAtlasStore((s) => s.ocrState);
+  const hasByokKey = useAtlasStore((s) => s.hasByokKey);
+  const freeTrialQuota = useAtlasStore((s) => s.freeTrialQuota);
   const softLimitPrompt = useAtlasStore((s) => s.softLimitPrompt);
   const activeUnitIndex = useAtlasStore((s) => s.activeUnitIndex);
   const navigationNonce = useAtlasStore((s) => s.navigationNonce);
@@ -134,6 +143,9 @@ export function SourceReaderPane() {
   const createNodeFromSelection = useAtlasStore(
     (s) => s.createNodeFromSelection,
   );
+  const runPdfOcr = useAtlasStore((s) => s.runPdfOcr);
+  const cancelPdfOcr = useAtlasStore((s) => s.cancelPdfOcr);
+  const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
 
   const [zoom, setZoom] = useState<number>(1.0);
   const [selectionPopover, setSelectionPopover] =
@@ -345,6 +357,34 @@ export function SourceReaderPane() {
       ? `sl. ${String(activeUnitIndex).padStart(2, "0")}`
       : `p. ${activeUnitIndex}`;
 
+  // v1.4 Scanned PDF detection (pure client-side, 0 API calls)
+  const scanInfo = useMemo(() => {
+    if (activeDocument?.format !== "pdf" || units.length === 0) return null;
+    return detectScannedUnits(units);
+  }, [activeDocument?.format, units]);
+
+  const scannedCount = scanInfo?.scannedIndices.length ?? 0;
+  const isOcrRunning =
+    ocrState.status === "running" &&
+    Boolean(activeDocument && ocrState.documentId === activeDocument.id);
+  const isOcrError =
+    ocrState.status === "error" &&
+    Boolean(activeDocument && ocrState.documentId === activeDocument.id) &&
+    Boolean(ocrState.errorMessage);
+  const showOcrBanner = Boolean(
+    activeDocument?.format === "pdf" &&
+      activeBlob &&
+      (scannedCount > 0 || isOcrRunning || isOcrError),
+  );
+  const ocrProgressPct =
+    ocrState.total > 0
+      ? Math.min(100, Math.round((ocrState.completed / ocrState.total) * 100))
+      : 0;
+  const isOcrAuthOrQuotaError =
+    ocrState.errorCode === "FREE_QUOTA_EXCEEDED" ||
+    ocrState.errorCode === "MISSING_API_KEY" ||
+    ocrState.errorCode === "INVALID_API_KEY";
+
   return (
     <aside
       aria-label="Trình đọc tài liệu nguồn"
@@ -482,6 +522,124 @@ export function SourceReaderPane() {
           </div>
         ) : null}
       </div>
+
+      {/* v1.4 Scanned PDF OCR Studio Banner (never triggers API calls automatically) */}
+      {showOcrBanner ? (
+        <div
+          data-testid="reader-ocr-banner"
+          role="region"
+          aria-label="Nhận diện chữ OCR cho trang PDF scan"
+          className={`shrink-0 border-b px-3 py-2 ${
+            isOcrError && !isOcrRunning
+              ? "border-status-danger/45 bg-surface-elevated"
+              : "border-border-accent/60 bg-accent-amber-soft"
+          }`}
+        >
+          {isOcrRunning ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Loader2
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-accent-amber"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate text-[12px] font-medium text-text-primary">
+                    {ocrState.phase ??
+                      `Đang OCR trang ${Math.min(ocrState.completed + 1, Math.max(1, ocrState.total))}/${ocrState.total}…`}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="font-mono text-[10.5px] font-medium tabular-nums text-accent-amber">
+                    {ocrState.completed}/{ocrState.total}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="reader-ocr-cancel-btn"
+                    onClick={cancelPdfOcr}
+                    aria-label="Hủy quá trình OCR"
+                    className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-border-default bg-surface-base px-2 text-[11px] font-medium text-text-secondary transition-colors hover:border-status-danger/60 hover:text-status-danger"
+                  >
+                    <X className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                    Hủy
+                  </button>
+                </div>
+              </div>
+              <div
+                className="h-1 w-full overflow-hidden rounded-full bg-surface-base/90"
+                role="progressbar"
+                aria-valuenow={ocrProgressPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className="h-full bg-accent-amber transition-all duration-150"
+                  style={{ width: `${Math.max(6, ocrProgressPct)}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-start gap-2">
+                {isOcrError ? (
+                  <AlertCircle
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-danger"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ScanText
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-amber"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-[12px] font-medium leading-[1.35] text-text-primary">
+                    {isOcrError
+                      ? ocrState.errorMessage
+                      : `Phát hiện ${scannedCount} trang ảnh scan chưa có lớp chữ`}
+                  </p>
+                  {!hasByokKey ? (
+                    <p className="mt-0.5 font-mono text-[10.5px] leading-[1.35] tabular-nums text-text-secondary">
+                      {freeTrialQuota?.freeTrialEnabled
+                        ? `Miễn phí dùng thử: còn ${freeTrialQuota.remainingOcrPages}/${freeTrialQuota.limitOcrPages} trang OCR hôm nay · BYOK không giới hạn`
+                        : "Cần nhập Gemini API Key (BYOK) để chạy nhận diện chữ"}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {isOcrError && isOcrAuthOrQuotaError ? (
+                  <button
+                    type="button"
+                    onClick={() => setByokModalOpen(true)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-border-accent bg-surface-base px-2.5 text-[11.5px] font-medium text-accent-amber transition-colors hover:bg-surface-overlay"
+                  >
+                    <KeyRound className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                    Nhập BYOK
+                  </button>
+                ) : null}
+
+                {scannedCount > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="reader-ocr-trigger-btn"
+                    onClick={() => {
+                      void runPdfOcr();
+                    }}
+                    className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[6px] bg-accent-amber px-2.5 text-[11.5px] font-medium text-text-on-accent transition-colors duration-100 hover:bg-accent-amber-hover"
+                  >
+                    <ScanText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                    <span>OCR bằng Gemini Vision</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {/* Bidirectional Reader -> Canvas Linked Nodes Strip */}
       {activeDocument && units.length > 0 && linkedNodesOnUnit.length > 0 ? (

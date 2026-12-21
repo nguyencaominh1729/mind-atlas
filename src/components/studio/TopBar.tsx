@@ -180,7 +180,7 @@ export function TopBar({
             data-testid="topbar-version-badge"
             className="hidden rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber sm:inline-block"
           >
-            V1.3
+            V1.4
           </span>
         </div>
 
@@ -679,7 +679,7 @@ export function TopBar({
             type="button"
             data-testid="topbar-free-trial-badge"
             onClick={() => setByokModalOpen(true)}
-            title={`Dùng thử miễn phí: ${freeTrialQuota.limitGenerate} lượt tạo / ${freeTrialQuota.limitExpand} lượt đào sâu mỗi ngày, tối đa ${freeTrialQuota.maxFreeUnits} trang/lượt (hiện còn ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} tạo · ${freeTrialQuota.remainingExpand}/${freeTrialQuota.limitExpand} đào sâu). Bấm để nhập API Key (BYOK) không giới hạn.`}
+            title={`Dùng thử miễn phí: ${freeTrialQuota.limitGenerate} lượt tạo / ${freeTrialQuota.limitExpand} lượt đào sâu / ${freeTrialQuota.limitOcrPages} trang OCR mỗi ngày, tối đa ${freeTrialQuota.maxFreeUnits} trang/lượt (hiện còn ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} tạo · ${freeTrialQuota.remainingExpand}/${freeTrialQuota.limitExpand} đào sâu · ${freeTrialQuota.remainingOcrPages}/${freeTrialQuota.limitOcrPages} OCR). Bấm để nhập API Key (BYOK) không giới hạn.`}
             aria-label={`Chế độ dùng thử: còn ${freeTrialQuota.remainingGenerate} trên ${freeTrialQuota.limitGenerate} lượt tạo Atlas hôm nay. Bấm để nhập API Key BYOK.`}
             className={`inline-flex h-7 items-center gap-1.5 rounded-[6px] border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors duration-100 ${
               freeTrialQuota.remainingGenerate > 0

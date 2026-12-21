@@ -25,6 +25,7 @@ export {
   saveImportedWorkspace,
   setLastActiveDocumentId,
   touchDocument,
+  updateDocumentUnits,
   type RestoredWorkspace,
   type SoftLimitEvaluation,
 } from "./atlas-repository";
