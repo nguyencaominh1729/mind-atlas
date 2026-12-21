@@ -1,0 +1,131 @@
+"use client";
+
+import { MotionConfig } from "framer-motion";
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { usePanelRef } from "react-resizable-panels";
+import { SplitWorkspace } from "@/components/studio/SplitWorkspace";
+import { TopBar } from "@/components/studio/TopBar";
+import { useAtlasStore } from "@/store/useAtlasStore";
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+export default function MindAtlasStudio() {
+  const hydrateWorkspace = useAtlasStore((s) => s.hydrateWorkspace);
+  const clearActiveAnchor = useAtlasStore((s) => s.clearActiveAnchor);
+  const notice = useAtlasStore((s) => s.notice);
+  const clearNotice = useAtlasStore((s) => s.clearNotice);
+
+  const readerPanelRef = usePanelRef();
+  const [isReaderCollapsed, setIsReaderCollapsed] = useState(false);
+
+  // Restore last active document & units from IndexedDB on initial mount / F5
+  useEffect(() => {
+    void hydrateWorkspace();
+  }, [hydrateWorkspace]);
+
+  const toggleReaderPane = useCallback(() => {
+    const panel = readerPanelRef.current;
+    if (!panel) return;
+    if (panel.isCollapsed()) {
+      panel.expand();
+      setIsReaderCollapsed(false);
+    } else {
+      panel.collapse();
+      setIsReaderCollapsed(true);
+    }
+  }, [readerPanelRef]);
+
+  // Studio keyboard shortcuts per docs/DESIGN.md Section 6.3
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "[" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (isEditableTarget(event.target)) return;
+        event.preventDefault();
+        toggleReaderPane();
+        return;
+      }
+      if (event.key === "Escape") {
+        clearActiveAnchor();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [toggleReaderPane, clearActiveAnchor]);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="flex h-dvh w-full flex-col overflow-hidden bg-surface-void text-text-primary">
+        <TopBar
+          isReaderCollapsed={isReaderCollapsed}
+          onToggleReader={toggleReaderPane}
+        />
+
+        <SplitWorkspace
+          readerPanelRef={readerPanelRef}
+          onReaderCollapsedChange={setIsReaderCollapsed}
+        />
+
+        {/* Centralized polite live region for parse/storage feedback */}
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed right-4 bottom-4 z-50 max-w-md"
+        >
+          {notice ? (
+            <div
+              className={`pointer-events-auto flex items-start gap-2.5 rounded-[8px] border px-3.5 py-2.5 text-[12.5px] leading-[1.45] ${
+                notice.kind === "error"
+                  ? "border-status-danger/60 bg-surface-overlay text-text-primary"
+                  : notice.kind === "warning"
+                    ? "border-border-accent bg-surface-overlay text-text-primary"
+                    : notice.kind === "success"
+                      ? "border-status-success/50 bg-surface-overlay text-text-primary"
+                      : "border-border-default bg-surface-overlay text-text-primary"
+              }`}
+            >
+              {notice.kind === "error" ? (
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-status-danger"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+              ) : notice.kind === "success" ? (
+                <CheckCircle2
+                  className="mt-0.5 h-4 w-4 shrink-0 text-status-success"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Info
+                  className="mt-0.5 h-4 w-4 shrink-0 text-accent-amber"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="flex-1 text-text-secondary">{notice.message}</span>
+              <button
+                type="button"
+                onClick={clearNotice}
+                aria-label="Đóng thông báo"
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </MotionConfig>
+  );
+}

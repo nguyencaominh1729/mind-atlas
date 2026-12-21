@@ -41,6 +41,7 @@
   --motion-fast: 160ms;
   --motion-normal: 220ms;
   --motion-layout: 320ms;
+  --motion-anchor-pulse: 900ms;
 }
 
 @theme inline {
@@ -75,6 +76,101 @@
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-editorial: var(--font-newsreader), Georgia, serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Global keyboard focus indicator (WCAG 2.2 AA) */
+:where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+/* Infinite canvas drafting dot grid (#1E1E24 1px dots at 24px pitch on #0B0B0D) */
+.atlas-dot-grid {
+  background-color: var(--surface-void);
+  background-image: radial-gradient(var(--surface-overlay) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Modern standard scrollbar styling with WCAG 1.4.11 >= 3:1 thumb contrast */
+.studio-scroll {
+  --scrollbar-thumb: #555563;
+  --scrollbar-track: var(--surface-base);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .studio-scroll {
+    scrollbar-width: auto;
+  }
+
+  .studio-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .studio-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
+  }
+
+  .studio-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Styled native <progress> element (Modern Web Guidance compliant) */
+.studio-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  border-radius: 9999px;
+  background: var(--surface-subtle);
+  height: 6px;
+}
+
+.studio-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.studio-progress::-webkit-progress-value {
+  background: var(--accent-amber);
+  border-radius: 9999px;
+  transition: inline-size var(--motion-fast) ease-out;
+}
+
+.studio-progress::-moz-progress-bar {
+  background: var(--accent-amber);
+  border-radius: 9999px;
+  transition: inline-size var(--motion-fast) ease-out;
+}
+
+/* Resize handle state styling via react-resizable-panels v4 data-separator */
+.studio-resize-separator {
+  position: relative;
+  display: flex;
+  width: 6px;
+  align-items: stretch;
+  justify-content: center;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.studio-resize-separator::after {
+  content: "";
+  width: 1px;
+  background: var(--border-hairline);
+  transition: background-color var(--motion-instant) ease-out,
+    width var(--motion-instant) ease-out;
+}
+
+.studio-resize-separator:hover::after,
+.studio-resize-separator:focus-visible::after,
+.studio-resize-separator[data-separator="hover"]::after,
+.studio-resize-separator[data-separator="active"]::after {
+  width: 2px;
+  background: var(--accent-amber);
 }
 
 @media (prefers-reduced-motion: reduce) {

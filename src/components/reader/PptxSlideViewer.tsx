@@ -1,0 +1,323 @@
+"use client";
+
+import { ChevronRight, Image as ImageIcon, StickyNote } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnchorHighlightOverlay } from "@/components/reader/AnchorHighlightOverlay";
+import { createPptxMediaSession } from "@/lib/parsers/pptx-parser";
+import type { DocumentUnit, SourceAnchor } from "@/types/atlas";
+
+interface PptxSlideViewerProps {
+  blob: Blob;
+  units: DocumentUnit[];
+  zoom: number;
+  activeUnitIndex: number;
+  scrollRequestNonce: number;
+  activeAnchor: SourceAnchor | null;
+  anchorPulseNonce: number;
+  onVisibleUnitChange: (unitIndex: number) => void;
+}
+
+export function PptxSlideViewer({
+  blob,
+  units,
+  zoom,
+  activeUnitIndex,
+  scrollRequestNonce,
+  activeAnchor,
+  anchorPulseNonce,
+  onVisibleUnitChange,
+}: PptxSlideViewerProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const slideElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const [containerWidth, setContainerWidth] = useState<number>(480);
+  const [mediaState, setMediaState] = useState<{
+    blob: Blob | null;
+    urls: Record<string, string>;
+  }>({ blob: null, urls: {} });
+
+  const uniqueMediaPaths = useMemo(() => {
+    const paths = new Set<string>();
+    for (const unit of units) {
+      if (!unit.media) continue;
+      for (const item of unit.media) {
+        paths.add(item.path);
+      }
+    }
+    return Array.from(paths);
+  }, [units]);
+
+  // StrictMode-safe ObjectURL lifecycle: fresh session per effect mount,
+  // clean URL.revokeObjectURL on cleanup/blob switch/unmount.
+  useEffect(() => {
+    if (uniqueMediaPaths.length === 0) return;
+
+    let cancelled = false;
+    const session = createPptxMediaSession(blob);
+
+    const resolveAllMedia = async () => {
+      const entries = await Promise.all(
+        uniqueMediaPaths.map(async (path) => {
+          const url = await session.getUrl(path);
+          return [path, url] as const;
+        }),
+      );
+      if (cancelled) return;
+
+      const resolved: Record<string, string> = {};
+      for (const [path, url] of entries) {
+        if (url) resolved[path] = url;
+      }
+      setMediaState({ blob, urls: resolved });
+    };
+
+    void resolveAllMedia();
+
+    return () => {
+      cancelled = true;
+      session.dispose();
+    };
+  }, [blob, uniqueMediaPaths]);
+
+  const mediaUrls = mediaState.blob === blob ? mediaState.urls : {};
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+
+    const updateWidth = () => {
+      setContainerWidth(Math.max(260, container.clientWidth - 36));
+    };
+    updateWidth();
+
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
+
+    const ratios = new Map<number, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const rawIdx = (entry.target as HTMLElement).dataset.unitIndex;
+          const idx = rawIdx ? Number.parseInt(rawIdx, 10) : Number.NaN;
+          if (!Number.isFinite(idx)) continue;
+          if (entry.isIntersecting) {
+            ratios.set(idx, entry.intersectionRatio);
+          } else {
+            ratios.delete(idx);
+          }
+        }
+        let primary = -1;
+        let maxRatio = -1;
+        for (const [idx, r] of ratios.entries()) {
+          if (r > maxRatio) {
+            maxRatio = r;
+            primary = idx;
+          }
+        }
+        if (primary > 0) {
+          onVisibleUnitChange(primary);
+        }
+      },
+      { root, threshold: [0.1, 0.5] },
+    );
+
+    for (const el of slideElementsRef.current.values()) {
+      observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, [units, onVisibleUnitChange]);
+
+  useEffect(() => {
+    if (scrollRequestNonce === 0) return;
+    const container = scrollContainerRef.current;
+    const target = slideElementsRef.current.get(activeUnitIndex);
+    if (!container || !target) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({
+      top: Math.max(0, target.offsetTop - 16),
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  }, [activeUnitIndex, scrollRequestNonce]);
+
+  useEffect(() => {
+    if (!activeAnchor || activeAnchor.unitKind !== "pptx-slide") return;
+    const container = scrollContainerRef.current;
+    const target = slideElementsRef.current.get(activeAnchor.unitIndex);
+    if (!container || !target) return;
+
+    const firstRect = activeAnchor.rects[0];
+    const yRatio = firstRect ? firstRect.y : 0;
+    const targetTop =
+      target.offsetTop +
+      yRatio * target.clientHeight -
+      container.clientHeight * 0.28;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  }, [activeAnchor, anchorPulseNonce]);
+
+  const slideWidth = Math.max(260, Math.round(Math.min(containerWidth, 880) * zoom));
+
+  return (
+    <div
+      ref={scrollContainerRef}
+      className="studio-scroll relative h-full overflow-auto bg-surface-base px-4 py-5"
+    >
+      <div className="mx-auto flex w-fit flex-col items-center gap-6">
+        {units.map((unit) => {
+          const hasAnchor =
+            activeAnchor !== null &&
+            activeAnchor.unitKind === "pptx-slide" &&
+            activeAnchor.unitIndex === unit.unitIndex;
+
+          return (
+            <div
+              key={unit.unitIndex}
+              ref={(el) => {
+                if (el) {
+                  slideElementsRef.current.set(unit.unitIndex, el);
+                } else {
+                  slideElementsRef.current.delete(unit.unitIndex);
+                }
+              }}
+              data-unit-index={unit.unitIndex}
+              style={{ width: `${slideWidth}px` }}
+              className="flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between px-0.5">
+                <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary tabular-nums">
+                  SLIDE {String(unit.unitIndex).padStart(2, "0")}
+                </span>
+                <span className="max-w-[75%] truncate text-[11px] text-text-tertiary">
+                  {unit.heading ?? `${unit.spans.length} khối văn bản`}
+                </span>
+              </div>
+
+              {/* Structural Slide Frame honoring exact OOXML aspectRatio */}
+              <div
+                style={{
+                  width: `${slideWidth}px`,
+                  aspectRatio: String(unit.aspectRatio || 16 / 9),
+                }}
+                className={`relative overflow-hidden rounded-[6px] border bg-surface-elevated ${
+                  hasAnchor ? "border-border-accent" : "border-border-hairline"
+                }`}
+              >
+                {/* Embedded slide media */}
+                {unit.media?.map((img, idx) => {
+                  const resolvedUrl = mediaUrls[img.path];
+                  return (
+                    <div
+                      key={`${unit.unitIndex}-img-${idx}-${img.path}`}
+                      style={{
+                        left: `${img.rect.x * 100}%`,
+                        top: `${img.rect.y * 100}%`,
+                        width: `${img.rect.w * 100}%`,
+                        height: `${img.rect.h * 100}%`,
+                      }}
+                      className="absolute overflow-hidden rounded-[4px] border border-border-hairline bg-surface-base/80"
+                    >
+                      {resolvedUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={resolvedUrl}
+                          alt={img.alt ?? `Hình minh họa slide ${unit.unitIndex}`}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-text-disabled">
+                          <ImageIcon
+                            className="h-4 w-4"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Positioned OOXML text blocks */}
+                {unit.spans.map((span, idx) => {
+                  const isLikelyTitle =
+                    idx === 0 &&
+                    unit.heading !== undefined &&
+                    span.text === unit.heading;
+
+                  return (
+                    <div
+                      key={`${unit.unitIndex}-span-${idx}-${span.start}`}
+                      style={{
+                        left: `${span.rect.x * 100}%`,
+                        top: `${span.rect.y * 100}%`,
+                        width: `${Math.max(span.rect.w * 100, 4)}%`,
+                        minHeight: `${Math.max(span.rect.h * 100, 2)}%`,
+                      }}
+                      className={`absolute overflow-hidden px-1 py-0.5 leading-[1.35] ${
+                        isLikelyTitle
+                          ? "font-editorial text-[14px] font-medium text-text-primary"
+                          : "text-[11px] text-text-secondary"
+                      }`}
+                    >
+                      {span.text}
+                    </div>
+                  );
+                })}
+
+                {unit.spans.length === 0 && (!unit.media || unit.media.length === 0) ? (
+                  <div className="flex h-full w-full items-center justify-center font-mono text-[11px] text-text-disabled">
+                    Slide trống
+                  </div>
+                ) : null}
+
+                {hasAnchor && activeAnchor ? (
+                  <AnchorHighlightOverlay
+                    rects={activeAnchor.rects}
+                    pulseNonce={anchorPulseNonce}
+                    confidence={activeAnchor.confidence}
+                    label={`Trích dẫn nổi bật tại slide ${unit.unitIndex}`}
+                  />
+                ) : null}
+              </div>
+
+              {/* Collapsible Speaker Notes disclosure (native <details>, no heading inside <summary>) */}
+              {unit.speakerNotes ? (
+                <details className="group rounded-[6px] border border-border-hairline bg-surface-elevated">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[12px] font-medium text-text-secondary select-none hover:text-text-primary [&::-webkit-details-marker]:hidden">
+                    <ChevronRight
+                      className="h-3.5 w-3.5 text-text-tertiary transition-transform duration-150 group-open:rotate-90"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <StickyNote
+                      className="h-3.5 w-3.5 text-accent-sand"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <span>Speaker Notes</span>
+                    <span className="ml-auto font-mono text-[10px] uppercase tracking-[0.06em] text-text-tertiary">
+                      SL. {String(unit.unitIndex).padStart(2, "0")}
+                    </span>
+                  </summary>
+                  <div className="border-t border-border-hairline px-3 py-2.5 text-[12.5px] leading-[1.55] whitespace-pre-wrap text-text-secondary">
+                    {unit.speakerNotes}
+                  </div>
+                </details>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

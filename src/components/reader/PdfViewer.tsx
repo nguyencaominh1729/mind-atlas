@@ -1,0 +1,435 @@
+"use client";
+
+import type {
+  PDFDocumentLoadingTask,
+  PDFDocumentProxy,
+  RenderTask,
+} from "pdfjs-dist";
+import { AlertCircle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnchorHighlightOverlay } from "@/components/reader/AnchorHighlightOverlay";
+import { loadPdfJsClient } from "@/lib/parsers/pdf-parser";
+import type { DocumentUnit, SourceAnchor } from "@/types/atlas";
+
+interface PdfViewerProps {
+  blob: Blob;
+  units: DocumentUnit[];
+  zoom: number;
+  activeUnitIndex: number;
+  scrollRequestNonce: number;
+  activeAnchor: SourceAnchor | null;
+  anchorPulseNonce: number;
+  onVisibleUnitChange: (unitIndex: number) => void;
+}
+
+interface PdfPageStageProps {
+  pdf: PDFDocumentProxy;
+  unit: DocumentUnit;
+  pageWidth: number;
+  shouldRender: boolean;
+  anchor: SourceAnchor | null;
+  anchorPulseNonce: number;
+  registerPageElement: (unitIndex: number, el: HTMLDivElement | null) => void;
+}
+
+function isRenderCancelled(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = "name" in error ? String(error.name) : "";
+  return name === "RenderingCancelledException";
+}
+
+function PdfPageStage({
+  pdf,
+  unit,
+  pageWidth,
+  shouldRender,
+  anchor,
+  anchorPulseNonce,
+  registerPageElement,
+}: PdfPageStageProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderTaskRef = useRef<RenderTask | null>(null);
+  const [rendered, setRendered] = useState(false);
+
+  const pageHeight = Math.max(120, Math.round(pageWidth / (unit.aspectRatio || 0.77)));
+
+  useEffect(() => {
+    if (!shouldRender) return;
+    let cancelled = false;
+
+    const renderPage = async () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      // Cancel any in-flight render task for this page before starting a new one
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch {
+          // Ignore synchronous cancel edge cases
+        }
+        renderTaskRef.current = null;
+      }
+
+      try {
+        const page = await pdf.getPage(unit.unitIndex);
+        if (cancelled) {
+          page.cleanup();
+          return;
+        }
+
+        const baseViewport = page.getViewport({ scale: 1 });
+        const cssScale =
+          baseViewport.width > 0 ? pageWidth / baseViewport.width : 1;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const renderViewport = page.getViewport({ scale: cssScale * dpr });
+
+        canvas.width = Math.max(1, Math.ceil(renderViewport.width));
+        canvas.height = Math.max(1, Math.ceil(renderViewport.height));
+
+        const task = page.render({
+          canvas,
+          viewport: renderViewport,
+        });
+        renderTaskRef.current = task;
+
+        await task.promise;
+        if (!cancelled) {
+          setRendered(true);
+        }
+        page.cleanup();
+      } catch (error) {
+        if (!isRenderCancelled(error) && !cancelled) {
+          setRendered(false);
+        }
+      } finally {
+        renderTaskRef.current = null;
+      }
+    };
+
+    void renderPage();
+
+    return () => {
+      cancelled = true;
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch {
+          // Ignore cleanup cancellation errors
+        }
+        renderTaskRef.current = null;
+      }
+    };
+  }, [pdf, unit.unitIndex, pageWidth, shouldRender]);
+
+  const hasAnchorOnPage =
+    anchor !== null &&
+    anchor.unitKind === "pdf-page" &&
+    anchor.unitIndex === unit.unitIndex;
+
+  return (
+    <div
+      ref={(el) => registerPageElement(unit.unitIndex, el)}
+      data-unit-index={unit.unitIndex}
+      className="flex flex-col items-center gap-1.5"
+    >
+      <div className="flex w-full max-w-full items-center justify-between px-1">
+        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary tabular-nums">
+          P. {String(unit.unitIndex).padStart(2, "0")}
+        </span>
+        {unit.heading ? (
+          <span className="max-w-[75%] truncate text-[11px] text-text-tertiary">
+            {unit.heading}
+          </span>
+        ) : null}
+      </div>
+
+      <div
+        style={{ width: `${pageWidth}px`, height: `${pageHeight}px` }}
+        className={`relative overflow-hidden rounded-[6px] border bg-surface-elevated ${
+          hasAnchorOnPage ? "border-border-accent" : "border-border-hairline"
+        }`}
+      >
+        {shouldRender ? (
+          <canvas
+            ref={canvasRef}
+            style={{ width: `${pageWidth}px`, height: `${pageHeight}px` }}
+            className="block"
+            aria-label={`Trang PDF ${unit.unitIndex}`}
+          />
+        ) : null}
+
+        {!rendered ? (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-elevated/90">
+            <span className="font-mono text-[11px] tabular-nums text-text-tertiary">
+              {shouldRender ? `Đang kết xuất trang ${unit.unitIndex}…` : `Trang ${unit.unitIndex}`}
+            </span>
+          </div>
+        ) : null}
+
+        {hasAnchorOnPage && anchor ? (
+          <AnchorHighlightOverlay
+            rects={anchor.rects}
+            pulseNonce={anchorPulseNonce}
+            confidence={anchor.confidence}
+            label={`Trích dẫn nổi bật tại trang ${unit.unitIndex}`}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function PdfViewer({
+  blob,
+  units,
+  zoom,
+  activeUnitIndex,
+  scrollRequestNonce,
+  activeAnchor,
+  anchorPulseNonce,
+  onVisibleUnitChange,
+}: PdfViewerProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const [pdfState, setPdfState] = useState<{
+    blob: Blob | null;
+    doc: PDFDocumentProxy | null;
+    error: string | null;
+  }>({ blob: null, doc: null, error: null });
+  const [containerWidth, setContainerWidth] = useState<number>(480);
+  const [visibleUnits, setVisibleUnits] = useState<Set<number>>(
+    () => new Set([units[0]?.unitIndex ?? 1]),
+  );
+
+  const pdfProxy = pdfState.blob === blob ? pdfState.doc : null;
+  const loadError = pdfState.blob === blob ? pdfState.error : null;
+
+  // Open PDFDocumentProxy lazily in browser and dispose cleanly on change/unmount
+  useEffect(() => {
+    let disposed = false;
+    let activeTask: PDFDocumentLoadingTask | null = null;
+
+    const openDocument = async () => {
+      try {
+        const pdfjs = await loadPdfJsClient();
+        const raw = await blob.arrayBuffer();
+        if (disposed) return;
+
+        const copy = new Uint8Array(raw);
+        const loadingTask = pdfjs.getDocument({ data: copy });
+        activeTask = loadingTask;
+        const doc = await loadingTask.promise;
+        if (disposed) {
+          await loadingTask.destroy();
+          return;
+        }
+        setPdfState({ blob, doc, error: null });
+      } catch (error) {
+        if (!disposed) {
+          setPdfState({
+            blob,
+            doc: null,
+            error:
+              error instanceof Error
+                ? error.message
+                : "Không thể hiển thị tệp PDF này.",
+          });
+        }
+      }
+    };
+
+    void openDocument();
+
+    return () => {
+      disposed = true;
+      if (activeTask) {
+        void activeTask.destroy();
+      }
+    };
+  }, [blob]);
+
+  // Observe available pane width for crisp zoom scaling
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+
+    const updateWidth = () => {
+      setContainerWidth(Math.max(260, container.clientWidth - 36));
+    };
+    updateWidth();
+
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  // Track visible pages so only visible + ±1 adjacent pages render onto <canvas>
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
+
+    const visibleMap = new Map<number, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const rawIdx = (entry.target as HTMLElement).dataset.unitIndex;
+          const idx = rawIdx ? Number.parseInt(rawIdx, 10) : Number.NaN;
+          if (!Number.isFinite(idx)) continue;
+
+          if (entry.isIntersecting) {
+            visibleMap.set(idx, entry.intersectionRatio);
+          } else {
+            visibleMap.delete(idx);
+          }
+        }
+
+        const nextVisible = new Set<number>(visibleMap.keys());
+        if (nextVisible.size > 0) {
+          setVisibleUnits(nextVisible);
+          let primaryUnit = -1;
+          let maxRatio = -1;
+          for (const [unitIdx, ratio] of visibleMap.entries()) {
+            if (ratio > maxRatio) {
+              maxRatio = ratio;
+              primaryUnit = unitIdx;
+            }
+          }
+          if (primaryUnit > 0) {
+            onVisibleUnitChange(primaryUnit);
+          }
+        }
+      },
+      {
+        root,
+        rootMargin: "220px 0px",
+        threshold: [0.05, 0.25, 0.6],
+      },
+    );
+
+    for (const el of pageElementsRef.current.values()) {
+      observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, [units, pdfProxy, onVisibleUnitChange]);
+
+  // Scroll smoothly to target page when user navigates via page scrubber
+  useEffect(() => {
+    if (scrollRequestNonce === 0) return;
+    const container = scrollContainerRef.current;
+    const target = pageElementsRef.current.get(activeUnitIndex);
+    if (!container || !target) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({
+      top: Math.max(0, target.offsetTop - 16),
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  }, [activeUnitIndex, scrollRequestNonce]);
+
+  // Scroll smoothly to exact anchor y-position when Locate & Highlight fires
+  useEffect(() => {
+    if (!activeAnchor || activeAnchor.unitKind !== "pdf-page") return;
+    const container = scrollContainerRef.current;
+    const target = pageElementsRef.current.get(activeAnchor.unitIndex);
+    if (!container || !target) return;
+
+    const firstRect = activeAnchor.rects[0];
+    const yRatio = firstRect ? firstRect.y : 0;
+    const targetTop =
+      target.offsetTop +
+      yRatio * target.clientHeight -
+      container.clientHeight * 0.28;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  }, [activeAnchor, anchorPulseNonce]);
+
+  const renderSet = useMemo(() => {
+    const allowed = new Set<number>();
+    const unitIndices = units.map((u) => u.unitIndex);
+    const indexPos = new Map<number, number>();
+    unitIndices.forEach((u, i) => indexPos.set(u, i));
+
+    const addWithNeighbors = (uIdx: number) => {
+      const pos = indexPos.get(uIdx);
+      if (pos === undefined) return;
+      allowed.add(unitIndices[pos]);
+      if (pos > 0) allowed.add(unitIndices[pos - 1]);
+      if (pos < unitIndices.length - 1) allowed.add(unitIndices[pos + 1]);
+    };
+
+    for (const v of visibleUnits) addWithNeighbors(v);
+    addWithNeighbors(activeUnitIndex);
+    if (activeAnchor) addWithNeighbors(activeAnchor.unitIndex);
+
+    return allowed;
+  }, [units, visibleUnits, activeUnitIndex, activeAnchor]);
+
+  const registerPageElement = (unitIndex: number, el: HTMLDivElement | null) => {
+    if (el) {
+      pageElementsRef.current.set(unitIndex, el);
+    } else {
+      pageElementsRef.current.delete(unitIndex);
+    }
+  };
+
+  const pageWidth = Math.max(240, Math.round(Math.min(containerWidth, 880) * zoom));
+
+  if (loadError) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <div
+          role="alert"
+          className="flex max-w-sm items-start gap-2.5 rounded-[8px] border border-status-danger/50 bg-surface-elevated p-4 text-[13px] text-text-secondary"
+        >
+          <AlertCircle
+            className="mt-0.5 h-4 w-4 shrink-0 text-status-danger"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+          <div>
+            <p className="font-medium text-text-primary">Không thể mở trình xem PDF</p>
+            <p className="mt-1 text-[12px] text-text-tertiary">{loadError}</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!pdfProxy) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <div className="font-mono text-[12px] text-text-tertiary">
+          Đang khởi tạo PDF worker cục bộ…
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={scrollContainerRef}
+      className="studio-scroll relative h-full overflow-auto bg-surface-base px-4 py-5"
+    >
+      <div className="mx-auto flex w-fit flex-col items-center gap-6">
+        {units.map((unit) => (
+          <PdfPageStage
+            key={unit.unitIndex}
+            pdf={pdfProxy}
+            unit={unit}
+            pageWidth={pageWidth}
+            shouldRender={renderSet.has(unit.unitIndex)}
+            anchor={activeAnchor}
+            anchorPulseNonce={anchorPulseNonce}
+            registerPageElement={registerPageElement}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
