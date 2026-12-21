@@ -1,0 +1,471 @@
+"use client";
+
+import { Handle, Position, type NodeProps } from "@xyflow/react";
+import {
+  BookOpen,
+  Crosshair,
+  HelpCircle,
+  Layers,
+  Pin,
+  Quote,
+} from "lucide-react";
+import { memo } from "react";
+import { useAtlasStore } from "@/store/useAtlasStore";
+import type {
+  AtlasFlowNode,
+  AtlasNodeKind,
+  DocumentFormat,
+  SourceAnchor,
+} from "@/types/atlas";
+
+interface KindVisualConfig {
+  eyebrow: string;
+  dotClass: string;
+  accentRuleClass: string;
+  eyebrowTextClass: string;
+  widthClass: string;
+}
+
+const KIND_CONFIG: Record<AtlasNodeKind, KindVisualConfig> = {
+  root: {
+    eyebrow: "ROOT",
+    dotClass: "bg-accent-amber",
+    accentRuleClass: "border-l-2 border-l-accent-amber",
+    eyebrowTextClass: "text-accent-amber",
+    widthClass: "w-[340px]",
+  },
+  section: {
+    eyebrow: "SECTION",
+    dotClass: "bg-[#C8C4BA]",
+    accentRuleClass: "border-t-2 border-t-[#C8C4BA]",
+    eyebrowTextClass: "text-[#C8C4BA]",
+    widthClass: "w-[312px]",
+  },
+  concept: {
+    eyebrow: "CONCEPT",
+    dotClass: "bg-accent-sand",
+    accentRuleClass: "",
+    eyebrowTextClass: "text-accent-sand",
+    widthClass: "w-[296px]",
+  },
+  evidence: {
+    eyebrow: "EVIDENCE",
+    dotClass: "bg-accent-sage",
+    accentRuleClass: "border-l-2 border-l-accent-sage",
+    eyebrowTextClass: "text-accent-sage",
+    widthClass: "w-[308px]",
+  },
+  question: {
+    eyebrow: "QUESTION",
+    dotClass: "bg-accent-terracotta",
+    accentRuleClass: "border-l-2 border-l-accent-terracotta",
+    eyebrowTextClass: "text-accent-terracotta",
+    widthClass: "w-[296px]",
+  },
+};
+
+function formatUnitChip(format: DocumentFormat, unitIndex: number): string {
+  if (format === "pptx") {
+    return `sl. ${String(unitIndex).padStart(2, "0")}`;
+  }
+  return `p. ${unitIndex}`;
+}
+
+function formatUnitRange(
+  format: DocumentFormat,
+  range: [number, number],
+): string {
+  const [start, end] = range;
+  if (format === "pptx") {
+    const a = String(start).padStart(2, "0");
+    const b = String(end).padStart(2, "0");
+    return start === end ? `sl. ${a}` : `sl. ${a}–${b}`;
+  }
+  return start === end ? `p. ${start}` : `p. ${start}–${end}`;
+}
+
+function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
+  // Quantized Semantic Zoom tier only (synced once in ViewportZoomSync) —
+  // never subscribes to continuous float zoom, preserving 60fps during pan/zoom.
+  const zoomTier = useAtlasStore((s) => s.zoomTier);
+  const isSelected = useAtlasStore((s) => s.selectedNodeId === id);
+  const activeAnchorIdOnNode = useAtlasStore((s) => {
+    const aid = s.activeAnchor?.id;
+    if (!aid) return null;
+    return data.anchors.some((anchor) => anchor.id === aid) ? aid : null;
+  });
+  const format = useAtlasStore((s) => s.activeDocument?.format ?? "pptx");
+  const focusAnchorFromNode = useAtlasStore((s) => s.focusAnchorFromNode);
+  const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
+  const selectNode = useAtlasStore((s) => s.selectNode);
+
+  const kindStyle = KIND_CONFIG[data.kind] ?? KIND_CONFIG.concept;
+  const isStreaming = data.status === "streaming";
+  const isPinned = data.pinnedPosition === true;
+  const primaryAnchor: SourceAnchor | undefined = data.anchors[0];
+  const unitRangeLabel = formatUnitRange(format, data.unitRange);
+
+  const borderClass = isSelected
+    ? "border-border-accent shadow-[0_0_0_1px_rgba(229,154,60,0.34)]"
+    : isStreaming
+      ? "studio-streaming-card border-status-streaming/75"
+      : "border-border-hairline hover:border-border-default";
+
+  const surfaceClass = isSelected
+    ? "bg-surface-overlay"
+    : "bg-surface-elevated hover:bg-surface-overlay";
+
+  const handleAnchorClick = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    anchor: SourceAnchor,
+  ) => {
+    event.stopPropagation();
+    focusAnchorFromNode(id, anchor);
+  };
+
+  const handleUnitJump = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    selectNode(id);
+    jumpToUnit(data.unitRange[0]);
+  };
+
+  return (
+    <article
+      data-node-id={id}
+      data-node-kind={data.kind}
+      data-zoom-tier={zoomTier}
+      data-pinned={isPinned ? "true" : "false"}
+      aria-label={`${kindStyle.eyebrow}: ${data.title}`}
+      className={`group relative rounded-[8px] border text-left transition-colors duration-150 [contain:layout_style] ${kindStyle.widthClass} ${kindStyle.accentRuleClass} ${borderClass} ${surfaceClass}`}
+    >
+      {/* Left target handle (omitted on document root) */}
+      {data.kind !== "root" ? (
+        <Handle
+          type="target"
+          position={Position.Left}
+          className="!h-2 !w-2 !border !border-border-strong !bg-surface-overlay"
+        />
+      ) : null}
+
+      {/* Tier 1: MACRO (< 0.50) — minimal DOM, scannable structural overview */}
+      {zoomTier === "macro" ? (
+        <div className="px-3.5 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em]">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${kindStyle.dotClass}`}
+                aria-hidden="true"
+              />
+              <span className={kindStyle.eyebrowTextClass}>{kindStyle.eyebrow}</span>
+            </span>
+
+            <div className="flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
+              {data.descendantCount > 0 ? (
+                <span
+                  title={`${data.descendantCount} nút nhánh con`}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 text-text-primary"
+                >
+                  <Layers className="h-2.5 w-2.5 text-text-tertiary" strokeWidth={1.5} aria-hidden="true" />
+                  {data.descendantCount}
+                </span>
+              ) : null}
+              <span className="rounded-[4px] border border-border-hairline bg-surface-base px-1.5 py-0.5 text-text-tertiary">
+                {unitRangeLabel}
+              </span>
+            </div>
+          </div>
+
+          <h3
+            className={`mt-2 line-clamp-2 text-text-primary ${
+              data.kind === "root"
+                ? "font-editorial text-[20px] font-medium leading-[1.25] tracking-[-0.02em]"
+                : data.kind === "section"
+                  ? "text-[17px] font-semibold leading-[1.3] tracking-[-0.015em]"
+                  : "text-[14.5px] font-semibold leading-[1.35] tracking-[-0.01em]"
+            }`}
+          >
+            {data.title}
+          </h3>
+        </div>
+      ) : null}
+
+      {/* Tier 2: MESO (0.50 – 1.05) — default studio reading card */}
+      {zoomTier === "meso" ? (
+        <div className="p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${kindStyle.dotClass}`}
+                aria-hidden="true"
+              />
+              <span
+                className={`font-mono text-[10px] font-medium uppercase tracking-[0.08em] ${kindStyle.eyebrowTextClass}`}
+              >
+                {kindStyle.eyebrow}
+              </span>
+              {isStreaming ? (
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-status-streaming/50 bg-status-streaming/10 px-1.5 py-0.2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-status-streaming">
+                  Streaming
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isPinned ? (
+                <span
+                  title="Vị trí nút đã được ghim thủ công"
+                  className="inline-flex items-center gap-0.5 rounded-[4px] border border-border-default bg-surface-subtle px-1 py-0.5 font-mono text-[9.5px] text-text-secondary"
+                >
+                  <Pin className="h-2.5 w-2.5 text-accent-amber" strokeWidth={1.6} aria-hidden="true" />
+                </span>
+              ) : null}
+              {data.descendantCount > 0 && (data.kind === "root" || data.kind === "section") ? (
+                <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-text-tertiary">
+                  {data.descendantCount} nút
+                </span>
+              ) : null}
+              <span className="font-mono text-[10.5px] tabular-nums text-text-tertiary">
+                {unitRangeLabel}
+              </span>
+            </div>
+          </div>
+
+          <h3
+            className={`mt-1.5 line-clamp-2 text-text-primary ${
+              data.kind === "root"
+                ? "font-editorial text-[19px] font-medium leading-[1.3] tracking-[-0.02em]"
+                : data.kind === "section"
+                  ? "text-[15px] font-semibold leading-[1.35] tracking-[-0.015em]"
+                  : "text-[14px] font-semibold leading-[1.4] tracking-[-0.01em]"
+            }`}
+          >
+            {data.title}
+          </h3>
+
+          {data.summary ? (
+            <p className="mt-1.5 line-clamp-3 text-[12.5px] leading-[1.55] text-text-secondary">
+              {data.summary}
+            </p>
+          ) : null}
+
+          {data.kind === "question" ? (
+            <div
+              className="mt-2 border-t border-dashed border-accent-terracotta/35 pt-2"
+              aria-hidden="true"
+            />
+          ) : null}
+
+          <div
+            className={`flex flex-wrap items-center justify-between gap-1.5 ${
+              data.kind === "question" ? "mt-0.5" : "mt-2.5 border-t border-border-hairline pt-2"
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-1">
+              {primaryAnchor ? (
+                <button
+                  type="button"
+                  onClick={(e) => handleAnchorClick(e, primaryAnchor)}
+                  aria-label={`Xem trích dẫn ${formatUnitChip(format, primaryAnchor.unitIndex)} trong trình đọc nguồn`}
+                  title={`Nhảy tới ${formatUnitChip(format, primaryAnchor.unitIndex)} và đánh dấu đoạn gốc`}
+                  className={`nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
+                    activeAnchorIdOnNode === primaryAnchor.id
+                      ? "border-accent-amber bg-accent-amber text-text-on-accent"
+                      : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                  }`}
+                >
+                  <Crosshair className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{formatUnitChip(format, primaryAnchor.unitIndex)}</span>
+                  {data.anchors.length > 1 ? (
+                    <span className="opacity-80">+{data.anchors.length - 1}</span>
+                  ) : null}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleUnitJump}
+                  aria-label={`Đi tới ${unitRangeLabel} trong trình đọc nguồn`}
+                  className="nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-text-secondary transition-colors duration-100 hover:border-border-accent hover:text-accent-amber"
+                >
+                  <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{unitRangeLabel}</span>
+                </button>
+              )}
+            </div>
+
+            {data.tags.length > 0 ? (
+              <div className="flex max-w-[165px] flex-wrap items-center justify-end gap-1">
+                {data.tags.slice(0, 2).map((tag) => (
+                  <span
+                    key={tag}
+                    className="truncate rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[9.5px] text-text-tertiary"
+                  >
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Tier 3: MICRO (>= 1.05) — deep evidence, keyPoints, verbatim Newsreader quote, all anchors */}
+      {zoomTier === "micro" ? (
+        <div className="flex max-h-[272px] flex-col p-3">
+          <div className="flex shrink-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${kindStyle.dotClass}`}
+                aria-hidden="true"
+              />
+              <span
+                className={`font-mono text-[10px] font-medium uppercase tracking-[0.08em] ${kindStyle.eyebrowTextClass}`}
+              >
+                {kindStyle.eyebrow}
+              </span>
+              {isStreaming ? (
+                <span className="rounded-[4px] border border-status-streaming/50 bg-status-streaming/10 px-1.5 py-0.2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-status-streaming">
+                  Streaming
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isPinned ? (
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
+                  <Pin className="h-2.5 w-2.5" strokeWidth={1.6} aria-hidden="true" />
+                  Pinned
+                </span>
+              ) : null}
+              <span className="font-mono text-[10.5px] tabular-nums text-text-tertiary">
+                {unitRangeLabel}
+              </span>
+            </div>
+          </div>
+
+          <h3
+            className={`mt-1.5 shrink-0 text-text-primary ${
+              data.kind === "root"
+                ? "font-editorial text-[19px] font-medium leading-[1.28] tracking-[-0.02em]"
+                : data.kind === "section"
+                  ? "text-[15.5px] font-semibold leading-[1.32] tracking-[-0.015em]"
+                  : "text-[14px] font-semibold leading-[1.36] tracking-[-0.01em]"
+            }`}
+          >
+            {data.title}
+          </h3>
+
+          {/* Scroll-capped evidence region keeps Micro footprint strictly <= 272px (zero overlap) */}
+          <div className="studio-scroll mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            {data.summary ? (
+              <p className="text-[12.5px] leading-[1.55] text-text-secondary">
+                {data.summary}
+              </p>
+            ) : null}
+
+            {data.keyPoints.length > 0 ? (
+              <ul className="space-y-1">
+                {data.keyPoints.map((point, idx) => (
+                  <li
+                    key={`${id}-kp-${idx}`}
+                    className="flex items-start gap-2 text-[12px] leading-[1.5] text-text-secondary"
+                  >
+                    <span
+                      className={`mt-[7px] h-1 w-1 shrink-0 rounded-full ${kindStyle.dotClass}`}
+                      aria-hidden="true"
+                    />
+                    <span>{point}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {data.verbatimExcerpt ? (
+              <blockquote
+                className={`rounded-r-[4px] border-l-2 bg-surface-base/80 py-1.5 pr-2.5 pl-2.5 font-editorial text-[13.5px] italic leading-[1.6] text-text-primary ${
+                  data.kind === "evidence"
+                    ? "border-accent-sage"
+                    : data.kind === "question"
+                      ? "border-accent-terracotta"
+                      : "border-accent-amber"
+                }`}
+              >
+                <span className="mb-0.5 flex items-center gap-1 font-mono text-[9.5px] not-italic uppercase tracking-[0.08em] text-text-tertiary">
+                  {data.kind === "question" ? (
+                    <HelpCircle className="h-2.5 w-2.5 text-accent-terracotta" strokeWidth={1.5} aria-hidden="true" />
+                  ) : (
+                    <Quote className="h-2.5 w-2.5 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />
+                  )}
+                  Trích dẫn nguyên văn
+                </span>
+                “{data.verbatimExcerpt}”
+              </blockquote>
+            ) : null}
+          </div>
+
+          {/* All clickable SourceAnchor chips + tags */}
+          <div className="mt-2 flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-border-hairline pt-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {data.anchors.length > 0 ? (
+                data.anchors.map((anchor) => {
+                  const isAnchorActive = activeAnchorIdOnNode === anchor.id;
+                  return (
+                    <button
+                      key={anchor.id}
+                      type="button"
+                      onClick={(e) => handleAnchorClick(e, anchor)}
+                      aria-label={`Đối chiếu trích dẫn ${formatUnitChip(format, anchor.unitIndex)} (${Math.round(anchor.confidence * 100)}%)`}
+                      className={`nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
+                        isAnchorActive
+                          ? "border-accent-amber bg-accent-amber text-text-on-accent"
+                          : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                      }`}
+                    >
+                      <Crosshair className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                      <span>{formatUnitChip(format, anchor.unitIndex)}</span>
+                      <span className="opacity-75">
+                        {Math.round(anchor.confidence * 100)}%
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleUnitJump}
+                  aria-label={`Mở ${unitRangeLabel} trong trình đọc nguồn`}
+                  className="nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-2 py-0.5 font-mono text-[10.5px] tabular-nums text-text-secondary transition-colors duration-100 hover:border-border-accent hover:text-accent-amber"
+                >
+                  <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{unitRangeLabel}</span>
+                </button>
+              )}
+            </div>
+
+            {data.tags.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1">
+                {data.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[9.5px] text-text-tertiary"
+                  >
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Right source handle */}
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="!h-2 !w-2 !border !border-border-strong !bg-surface-overlay"
+      />
+    </article>
+  );
+}
+
+export const AtlasNode = memo(AtlasNodeComponent);
+AtlasNode.displayName = "AtlasNode";

@@ -219,8 +219,38 @@ dialog.studio-dialog::backdrop {
   }
 }
 
-.studio-streaming-card {
-  animation: studio-streaming-pulse 1.8s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .studio-streaming-card {
+    animation: studio-streaming-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+/* Editorial Knowledge Studio React Flow overrides (zero default blue/white chrome) */
+.atlas-canvas .react-flow {
+  background-color: var(--surface-void);
+}
+
+.atlas-canvas .react-flow__node {
+  cursor: grab;
+}
+
+.atlas-canvas .react-flow__node:active {
+  cursor: grabbing;
+}
+
+.atlas-canvas .react-flow__node.selected {
+  box-shadow: none;
+}
+
+.atlas-canvas .react-flow__node:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.atlas-canvas .react-flow__selection {
+  background: var(--accent-amber-soft);
+  border: 1px solid var(--accent-amber);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -87,7 +87,7 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
             MindAtlas
           </span>
           <span className="hidden rounded-[4px] border border-border-hairline bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-tertiary xl:inline-block">
-            Stage 2
+            STAGE 3
           </span>
         </div>
 
@@ -182,7 +182,7 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
                   role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
-                    loadInstantDemo();
+                    void loadInstantDemo();
                   }}
                   className={`flex w-full items-center gap-2 rounded-[6px] border px-2 py-1.5 text-left transition-colors ${
                     isDemoMode
@@ -329,7 +329,7 @@ export function TopBar({ isReaderCollapsed, onToggleReader }: TopBarProps) {
         {/* Instant Demo Quick Load Button */}
         <button
           type="button"
-          onClick={() => loadInstantDemo()}
+          onClick={() => void loadInstantDemo()}
           title="Tải lại Instant Demo (0 API call)"
           className={`inline-flex h-7 items-center gap-1.5 rounded-[6px] border px-2 text-[12px] font-medium transition-colors duration-100 ${
             isDemoMode

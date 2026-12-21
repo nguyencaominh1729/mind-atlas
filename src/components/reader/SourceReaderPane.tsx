@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Eraser,
   FileText,
   Minus,
@@ -10,12 +12,21 @@ import {
   Presentation,
   RotateCcw,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { DocumentDropzone } from "@/components/reader/DocumentDropzone";
 import { PdfViewer } from "@/components/reader/PdfViewer";
 import { PptxSlideViewer } from "@/components/reader/PptxSlideViewer";
 import { SoftLimitRangePanel } from "@/components/reader/SoftLimitRangePanel";
 import { useAtlasStore } from "@/store/useAtlasStore";
+import type { AtlasFlowNode, AtlasNodeKind, SourceAnchor } from "@/types/atlas";
+
+const KIND_DOT_CLASS: Record<AtlasNodeKind, string> = {
+  root: "bg-accent-amber",
+  section: "bg-[#C8C4BA]",
+  concept: "bg-accent-sand",
+  evidence: "bg-accent-sage",
+  question: "bg-accent-terracotta",
+};
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.0;
@@ -37,6 +48,8 @@ export function SourceReaderPane() {
   const navigationNonce = useAtlasStore((s) => s.navigationNonce);
   const activeAnchor = useAtlasStore((s) => s.activeAnchor);
   const anchorPulseNonce = useAtlasStore((s) => s.anchorPulseNonce);
+  const graph = useAtlasStore((s) => s.graph);
+  const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
 
   const ingestFile = useAtlasStore((s) => s.ingestFile);
   const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
@@ -45,6 +58,7 @@ export function SourceReaderPane() {
   const setActiveUnitIndex = useAtlasStore((s) => s.setActiveUnitIndex);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
   const clearActiveAnchor = useAtlasStore((s) => s.clearActiveAnchor);
+  const focusNodeInCanvas = useAtlasStore((s) => s.focusNodeInCanvas);
 
   const [zoom, setZoom] = useState<number>(1.0);
 
@@ -68,6 +82,50 @@ export function SourceReaderPane() {
     },
     [setActiveUnitIndex],
   );
+
+  // Bidirectional Reader -> Canvas: find nodes anchored on the active page/slide
+  const linkedNodesOnUnit = useMemo(() => {
+    if (!graph || graph.nodes.length === 0) return [];
+    const results: Array<{ node: AtlasFlowNode; anchor?: SourceAnchor }> = [];
+
+    for (const node of graph.nodes) {
+      const exactAnchor = node.data.anchors.find(
+        (anchor) => anchor.unitIndex === activeUnitIndex,
+      );
+      if (exactAnchor) {
+        results.push({ node, anchor: exactAnchor });
+        continue;
+      }
+      if (
+        node.data.kind !== "root" &&
+        node.data.unitRange[0] === activeUnitIndex &&
+        node.data.unitRange[1] === activeUnitIndex
+      ) {
+        results.push({ node });
+      }
+    }
+
+    return results;
+  }, [graph, activeUnitIndex]);
+
+  const activeAnchorOwnerNodeId = useMemo(() => {
+    if (!activeAnchor || !graph) return null;
+    const owner = graph.nodes.find((node) =>
+      node.data.anchors.some((anchor) => anchor.id === activeAnchor.id),
+    );
+    return owner?.id ?? null;
+  }, [activeAnchor, graph]);
+
+  const handleFocusActiveAnchorNode = useCallback(() => {
+    if (activeAnchorOwnerNodeId) {
+      focusNodeInCanvas(activeAnchorOwnerNodeId);
+    }
+  }, [activeAnchorOwnerNodeId, focusNodeInCanvas]);
+
+  const currentUnitLabel =
+    activeDocument?.format === "pptx"
+      ? `sl. ${String(activeUnitIndex).padStart(2, "0")}`
+      : `p. ${activeUnitIndex}`;
 
   return (
     <aside
@@ -94,16 +152,16 @@ export function SourceReaderPane() {
             {activeDocument ? activeDocument.format.toUpperCase() : "SOURCE READER"}
           </span>
           {isDemoMode ? (
-            <span className="rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.08em] text-accent-amber">
+            <span className="shrink-0 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
               Demo · 0 API
             </span>
           ) : null}
         </div>
 
         {activeDocument && units.length > 0 ? (
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {/* Unit Scrubber */}
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() => jumpToPos(safePos - 1)}
@@ -125,7 +183,7 @@ export function SourceReaderPane() {
                   const pos = units.findIndex((u) => u.unitIndex === targetUnit);
                   if (pos >= 0) jumpToPos(pos);
                 }}
-                className="h-6 rounded-[4px] border border-border-default bg-surface-elevated px-1.5 font-mono text-[11px] tabular-nums text-text-primary"
+                className="h-6 shrink-0 whitespace-nowrap rounded-[4px] border border-border-default bg-surface-elevated px-1.5 font-mono text-[11px] tabular-nums text-text-primary"
               >
                 {units.map((u) => (
                   <option key={u.unitIndex} value={u.unitIndex}>
@@ -134,7 +192,7 @@ export function SourceReaderPane() {
                 ))}
               </select>
 
-              <span className="font-mono text-[11px] tabular-nums text-text-tertiary">
+              <span className="shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-text-tertiary">
                 / {units.length}
               </span>
 
@@ -207,6 +265,54 @@ export function SourceReaderPane() {
         ) : null}
       </div>
 
+      {/* Bidirectional Reader -> Canvas Linked Nodes Strip */}
+      {activeDocument && units.length > 0 && linkedNodesOnUnit.length > 0 ? (
+        <div
+          data-testid="reader-linked-nodes-strip"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-hairline bg-surface-elevated px-3 py-1.5"
+        >
+          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-text-tertiary tabular-nums">
+            <Compass className="h-3 w-3 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
+            <span>
+              {linkedNodesOnUnit.length} nút · {currentUnitLabel}
+            </span>
+          </span>
+
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {linkedNodesOnUnit.map(({ node, anchor }) => {
+              const isSelected = selectedNodeId === node.id;
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  data-testid="reader-linked-node-chip"
+                  data-node-id={node.id}
+                  onClick={() => focusNodeInCanvas(node.id, anchor)}
+                  title={`Focus in Canvas: ${node.data.title}`}
+                  aria-label={`Tập trung vào nút "${node.data.title}" trên Knowledge Canvas`}
+                  className={`inline-flex min-h-[24px] max-w-[205px] items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-[11px] font-medium transition-colors duration-100 ${
+                    isSelected
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber"
+                      : "border-border-default bg-surface-base text-text-secondary hover:border-border-accent hover:text-text-primary"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${KIND_DOT_CLASS[node.data.kind]}`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{node.data.title}</span>
+                  <ArrowUpRight
+                    className="h-3 w-3 shrink-0 opacity-75"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {/* Reader Content Body */}
       <div className="min-h-0 flex-1 overflow-hidden">
         {softLimitPrompt ? (
@@ -238,6 +344,9 @@ export function SourceReaderPane() {
               activeAnchor={activeAnchor}
               anchorPulseNonce={anchorPulseNonce}
               onVisibleUnitChange={handleVisibleUnitChange}
+              onFocusActiveAnchorNode={
+                activeAnchorOwnerNodeId ? handleFocusActiveAnchorNode : undefined
+              }
             />
           ) : (
             <PptxSlideViewer
@@ -250,6 +359,9 @@ export function SourceReaderPane() {
               activeAnchor={activeAnchor}
               anchorPulseNonce={anchorPulseNonce}
               onVisibleUnitChange={handleVisibleUnitChange}
+              onFocusActiveAnchorNode={
+                activeAnchorOwnerNodeId ? handleFocusActiveAnchorNode : undefined
+              }
             />
           )
         ) : (
@@ -258,7 +370,7 @@ export function SourceReaderPane() {
             onSelectFile={(file) => {
               void ingestFile(file);
             }}
-            onOpenDemo={() => loadInstantDemo()}
+            onOpenDemo={() => void loadInstantDemo()}
           />
         )}
       </div>

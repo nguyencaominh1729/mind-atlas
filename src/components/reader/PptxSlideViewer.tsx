@@ -15,6 +15,7 @@ interface PptxSlideViewerProps {
   activeAnchor: SourceAnchor | null;
   anchorPulseNonce: number;
   onVisibleUnitChange: (unitIndex: number) => void;
+  onFocusActiveAnchorNode?: () => void;
 }
 
 export function PptxSlideViewer({
@@ -26,6 +27,7 @@ export function PptxSlideViewer({
   activeAnchor,
   anchorPulseNonce,
   onVisibleUnitChange,
+  onFocusActiveAnchorNode,
 }: PptxSlideViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const slideElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -286,6 +288,7 @@ export function PptxSlideViewer({
                     pulseNonce={anchorPulseNonce}
                     confidence={activeAnchor.confidence}
                     label={`Trích dẫn nổi bật tại slide ${unit.unitIndex}`}
+                    onClickHighlight={onFocusActiveAnchorNode}
                   />
                 ) : null}
               </div>

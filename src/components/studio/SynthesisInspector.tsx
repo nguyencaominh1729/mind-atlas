@@ -180,7 +180,11 @@ function buildOrderedHierarchy(
   return ordered;
 }
 
-export function SynthesisInspector() {
+interface SynthesisInspectorProps {
+  embedded?: boolean;
+}
+
+export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps = {}) {
   const activeDocument = useAtlasStore((s) => s.activeDocument);
   const units = useAtlasStore((s) => s.units);
   const graph = useAtlasStore((s) => s.graph);
@@ -326,8 +330,9 @@ export function SynthesisInspector() {
       aria-label="Synthesis Inspector — Đường ống tổng hợp tri thức AI"
       className="atlas-dot-grid flex h-full min-w-0 flex-col overflow-hidden"
     >
-      {/* Top 40px Inspector Header: Accessible Tabs + Generate / Stop / Retry Controls */}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
+      {/* Top 40px Inspector Header (omitted when embedded inside SplitWorkspace 3-tab shell) */}
+      {!embedded ? (
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
         <div
           role="tablist"
           aria-label="Chế độ bảng tổng hợp"
@@ -436,12 +441,13 @@ export function SynthesisInspector() {
           )}
         </div>
       </div>
+      ) : null}
 
       {/* Tab Panel 1: Atlas Synthesis Stream & Hierarchical Tree */}
       <div
-        role="tabpanel"
-        aria-labelledby={tabSynthesisId}
-        hidden={activeTab !== "synthesis"}
+        role={embedded ? undefined : "tabpanel"}
+        aria-labelledby={embedded ? undefined : tabSynthesisId}
+        hidden={!embedded && activeTab !== "synthesis"}
         className="min-h-0 flex-1 overflow-hidden"
       >
         <div className="flex h-full flex-col overflow-hidden">
@@ -609,7 +615,7 @@ export function SynthesisInspector() {
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => loadInstantDemo()}
+                    onClick={() => void loadInstantDemo()}
                     className="inline-flex h-9 items-center gap-2 rounded-[6px] bg-accent-amber px-4 text-[13px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
                   >
                     <BookMarked className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
@@ -951,15 +957,17 @@ export function SynthesisInspector() {
         </div>
       </div>
 
-      {/* Tab Panel 2: Compact Anchor Test Bench */}
-      <div
-        role="tabpanel"
-        aria-labelledby={tabBenchId}
-        hidden={activeTab !== "bench"}
-        className="studio-scroll min-h-0 flex-1 overflow-auto"
-      >
-        <AnchorTestBenchPanel />
-      </div>
+      {/* Tab Panel 2: Compact Anchor Test Bench (standalone mode only) */}
+      {!embedded ? (
+        <div
+          role="tabpanel"
+          aria-labelledby={tabBenchId}
+          hidden={activeTab !== "bench"}
+          className="studio-scroll min-h-0 flex-1 overflow-auto"
+        >
+          <AnchorTestBenchPanel />
+        </div>
+      ) : null}
     </section>
   );
 }

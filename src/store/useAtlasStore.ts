@@ -31,6 +31,7 @@ import {
   getDocumentBlob,
   getDocumentUnits,
   getGraph,
+  getLastActiveDocumentId,
   listDocuments,
   loadMostRecentWorkspace,
   saveDocumentBundle,
@@ -38,12 +39,23 @@ import {
   setLastActiveDocumentId,
   touchDocument,
 } from "@/lib/db";
-import { createInstantDemoBundle } from "@/lib/demo/instant-demo";
+import {
+  createInstantDemoBundle,
+  INSTANT_DEMO_DOCUMENT_ID,
+} from "@/lib/demo/instant-demo";
+import {
+  computeAtlasLayout,
+  createDebouncedLayoutScheduler,
+  LAYOUT_STREAM_DEBOUNCE_MS,
+} from "@/lib/layout/elk-layout";
+import { resolveZoomTier, type ZoomTier } from "@/lib/layout/semantic-zoom";
 import { inspectPdfMetadata, parsePdfDocument } from "@/lib/parsers/pdf-parser";
 import { inspectPptxMetadata, parsePptxDocument } from "@/lib/parsers/pptx-parser";
 import type {
   AtlasDocument,
+  AtlasFlowNode,
   AtlasGraphRecord,
+  AtlasViewport,
   DocumentFormat,
   DocumentMimeType,
   DocumentUnit,
@@ -117,6 +129,18 @@ export interface GenerateAtlasOptions {
   focusNodeId?: string;
 }
 
+export type StudioRightTab = "canvas" | "outline" | "bench";
+
+export interface CanvasFocusTarget {
+  nodeId: string;
+  nonce: number;
+}
+
+export interface RelayoutOptions {
+  resetPinned?: boolean;
+  direction?: "RIGHT" | "DOWN";
+}
+
 interface AtlasStoreState {
   documents: AtlasDocument[];
   activeDocumentId: string | null;
@@ -126,6 +150,12 @@ interface AtlasStoreState {
   graph: AtlasGraphRecord | null;
   isDemoMode: boolean;
   isHydrating: boolean;
+  isLayouting: boolean;
+  graphHasSavedViewport: boolean;
+  layoutNonce: number;
+  rightPaneTab: StudioRightTab;
+  zoomTier: ZoomTier;
+  canvasFocusTarget: CanvasFocusTarget | null;
   parseState: ParseState;
   synthesisState: SynthesisState;
   softLimitPrompt: SoftLimitPrompt | null;
@@ -141,18 +171,25 @@ interface AtlasStoreState {
   notice: StudioNotice | null;
 
   hydrateWorkspace: () => Promise<void>;
-  loadInstantDemo: (options?: { silent?: boolean }) => void;
+  loadInstantDemo: (options?: { silent?: boolean; resetLayout?: boolean }) => Promise<void>;
   ingestFile: (file: File, options?: IngestFileOptions) => Promise<void>;
   confirmSoftLimitPrompt: (unitRange?: [number, number]) => Promise<void>;
   dismissSoftLimitPrompt: () => void;
   cancelParsing: () => void;
   selectDocument: (documentId: string) => Promise<void>;
   deleteDocument: (documentId: string) => Promise<void>;
+  setRightPaneTab: (tab: StudioRightTab) => void;
+  syncZoomTier: (zoom: number, resetHysteresis?: boolean) => void;
   setActiveUnitIndex: (unitIndex: number) => void;
   jumpToUnit: (unitIndex: number) => void;
   focusAnchor: (anchor: SourceAnchor) => void;
+  focusAnchorFromNode: (nodeId: string, anchor: SourceAnchor) => void;
+  focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => void;
   clearActiveAnchor: () => void;
   selectNode: (nodeId: string | null) => void;
+  pinNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
+  updateCanvasViewport: (viewport: AtlasViewport) => void;
+  relayoutGraph: (options?: RelayoutOptions) => Promise<void>;
   setAtlasLanguage: (language: AtlasLanguage) => void;
   setByokModalOpen: (open: boolean) => void;
   saveByokKey: (apiKey: string) => void;
@@ -164,6 +201,95 @@ interface AtlasStoreState {
 }
 
 let noticeCounter = 1;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let layoutRequestSeq = 0;
+
+function cancelPendingGraphPersist(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+}
+
+function sanitizeGraphForStorage(graph: AtlasGraphRecord): AtlasGraphRecord {
+  return {
+    documentId: graph.documentId,
+    version: Math.max(1, Math.round(graph.version)),
+    nodes: graph.nodes.map((node) => ({
+      id: node.id,
+      type: "atlas" as const,
+      position: {
+        x: Number.isFinite(node.position.x) ? Math.round(node.position.x) : 0,
+        y: Number.isFinite(node.position.y) ? Math.round(node.position.y) : 0,
+      },
+      data: node.data,
+    })),
+    edges: graph.edges.map((edge) => ({
+      id: edge.id,
+      type: "semantic" as const,
+      source: edge.source,
+      target: edge.target,
+      data: edge.data,
+    })),
+    viewport: {
+      x: Number.isFinite(graph.viewport.x) ? Math.round(graph.viewport.x * 100) / 100 : 0,
+      y: Number.isFinite(graph.viewport.y) ? Math.round(graph.viewport.y * 100) / 100 : 0,
+      zoom:
+        Number.isFinite(graph.viewport.zoom) && graph.viewport.zoom > 0
+          ? Math.round(graph.viewport.zoom * 1000) / 1000
+          : 0.85,
+    },
+    updatedAt: Number.isFinite(graph.updatedAt) ? graph.updatedAt : Date.now(),
+  };
+}
+
+function persistGraphNow(graph: AtlasGraphRecord): void {
+  cancelPendingGraphPersist();
+  const clean = sanitizeGraphForStorage(graph);
+  void saveGraph(clean).catch(() => {
+    // Ignore storage errors in restricted/private browser contexts
+  });
+}
+
+function schedulePersistGraph(graph: AtlasGraphRecord, delayMs = 220): void {
+  cancelPendingGraphPersist();
+  const clean = sanitizeGraphForStorage(graph);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void saveGraph(clean).catch(() => {
+      // Ignore storage errors in restricted/private browser contexts
+    });
+  }, delayMs);
+}
+
+/**
+ * Merges incoming streamed nodes against the live canvas nodes so already-positioned
+ * or manually pinned nodes keep their coordinates smoothly between debounced ELK passes.
+ */
+function mergePreservedNodePositions(
+  incomingNodes: readonly AtlasFlowNode[],
+  existingNodes: readonly AtlasFlowNode[] | undefined,
+): AtlasFlowNode[] {
+  if (!existingNodes || existingNodes.length === 0) {
+    return [...incomingNodes];
+  }
+  const existingById = new Map<string, AtlasFlowNode>();
+  for (const node of existingNodes) {
+    existingById.set(node.id, node);
+  }
+  return incomingNodes.map((node) => {
+    const prev = existingById.get(node.id);
+    if (!prev) return node;
+    const isPinned = prev.data.pinnedPosition === true;
+    return {
+      ...node,
+      position: { ...prev.position },
+      data: isPinned
+        ? { ...node.data, pinnedPosition: true }
+        : node.data,
+    };
+  });
+}
 
 function nextNotice(
   kind: StudioNotice["kind"],
@@ -222,6 +348,12 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   graph: null,
   isDemoMode: false,
   isHydrating: true,
+  isLayouting: false,
+  graphHasSavedViewport: false,
+  layoutNonce: 0,
+  rightPaneTab: "canvas",
+  zoomTier: "meso",
+  canvasFocusTarget: null,
   parseState: { status: "idle", abortController: null },
   synthesisState: buildIdleSynthesisState(null),
   softLimitPrompt: null,
@@ -248,23 +380,46 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     });
 
     try {
+      const lastId = getLastActiveDocumentId();
       const workspace = await loadMostRecentWorkspace();
 
-      // First-time visit (empty IndexedDB): open Instant Demo directly (0 API calls)
-      if (workspace.documents.length === 0) {
+      // Open Instant Demo when IndexedDB has no user documents OR user explicitly left Demo active
+      if (workspace.documents.length === 0 || lastId === INSTANT_DEMO_DOCUMENT_ID) {
         const demo = createInstantDemoBundle();
+        const savedDemoGraph = await getGraph(INSTANT_DEMO_DOCUMENT_ID).catch(
+          () => undefined,
+        );
+
+        let demoGraph: AtlasGraphRecord;
+        let hasSavedViewport = false;
+        if (savedDemoGraph && savedDemoGraph.nodes.length > 0) {
+          demoGraph = savedDemoGraph;
+          hasSavedViewport = true;
+        } else {
+          const layout = await computeAtlasLayout(
+            demo.graph.nodes,
+            demo.graph.edges,
+          );
+          demoGraph = {
+            ...demo.graph,
+            nodes: layout.nodes,
+          };
+        }
+
         set({
-          documents: [],
+          documents: workspace.documents,
           activeDocumentId: demo.document.id,
           activeDocument: demo.document,
           activeBlob: null,
           units: demo.units,
-          graph: demo.graph,
+          graph: demoGraph,
           isDemoMode: true,
+          graphHasSavedViewport: hasSavedViewport,
+          zoomTier: resolveZoomTier(demoGraph.viewport.zoom),
           activeUnitIndex: demo.units[0]?.unitIndex ?? 1,
           activeAnchor: null,
-          selectedNodeId: demo.graph.nodes[0]?.id ?? null,
-          synthesisState: buildIdleSynthesisState(demo.graph),
+          selectedNodeId: demoGraph.nodes[0]?.id ?? null,
+          synthesisState: buildIdleSynthesisState(demoGraph),
           isHydrating: false,
         });
         return;
@@ -279,6 +434,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         units: workspace.units,
         graph: workspace.graph,
         isDemoMode: false,
+        graphHasSavedViewport: Boolean(workspace.graph),
+        zoomTier: workspace.graph
+          ? resolveZoomTier(workspace.graph.viewport.zoom)
+          : "meso",
         activeUnitIndex: firstUnit,
         activeAnchor: null,
         selectedNodeId: workspace.graph?.nodes[0]?.id ?? null,
@@ -297,25 +456,48 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     }
   },
 
-  loadInstantDemo: (options) => {
+  loadInstantDemo: async (options) => {
     get().parseState.abortController?.abort();
     get().synthesisState.abortController?.abort();
+    cancelPendingGraphPersist();
 
     const demo = createInstantDemoBundle();
+    setLastActiveDocumentId(INSTANT_DEMO_DOCUMENT_ID);
+
+    const savedDemoGraph = options?.resetLayout
+      ? undefined
+      : await getGraph(INSTANT_DEMO_DOCUMENT_ID).catch(() => undefined);
+
+    let demoGraph: AtlasGraphRecord;
+    let hasSavedViewport = false;
+    if (savedDemoGraph && savedDemoGraph.nodes.length > 0) {
+      demoGraph = savedDemoGraph;
+      hasSavedViewport = true;
+    } else {
+      const layout = await computeAtlasLayout(demo.graph.nodes, demo.graph.edges);
+      demoGraph = {
+        ...demo.graph,
+        nodes: layout.nodes,
+      };
+    }
+
     set((state) => ({
       activeDocumentId: demo.document.id,
       activeDocument: demo.document,
       activeBlob: null,
       units: demo.units,
-      graph: demo.graph,
+      graph: demoGraph,
       isDemoMode: true,
+      graphHasSavedViewport: hasSavedViewport,
+      layoutNonce: hasSavedViewport ? state.layoutNonce : state.layoutNonce + 1,
+      zoomTier: resolveZoomTier(demoGraph.viewport.zoom),
       softLimitPrompt: null,
       parseState: { status: "idle", abortController: null },
-      synthesisState: buildIdleSynthesisState(demo.graph),
+      synthesisState: buildIdleSynthesisState(demoGraph),
       activeUnitIndex: demo.units[0]?.unitIndex ?? 1,
       navigationNonce: state.navigationNonce + 1,
       activeAnchor: null,
-      selectedNodeId: demo.graph.nodes[0]?.id ?? null,
+      selectedNodeId: demoGraph.nodes[0]?.id ?? null,
       notice: options?.silent
         ? state.notice
         : nextNotice(
@@ -385,6 +567,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           units,
           graph: existingGraph ?? null,
           isDemoMode: false,
+          graphHasSavedViewport: Boolean(existingGraph),
+          zoomTier: existingGraph
+            ? resolveZoomTier(existingGraph.viewport.zoom)
+            : "meso",
           activeUnitIndex: units[0]?.unitIndex ?? 1,
           activeAnchor: null,
           selectedNodeId: existingGraph?.nodes[0]?.id ?? null,
@@ -522,6 +708,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         units: parsed.units,
         graph: existingGraph ?? null,
         isDemoMode: false,
+        graphHasSavedViewport: Boolean(existingGraph),
+        zoomTier: existingGraph
+          ? resolveZoomTier(existingGraph.viewport.zoom)
+          : "meso",
         activeUnitIndex: firstUnitIndex,
         activeAnchor: null,
         selectedNodeId: existingGraph?.nodes[0]?.id ?? null,
@@ -584,6 +774,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   selectDocument: async (documentId: string) => {
     try {
       get().synthesisState.abortController?.abort();
+      cancelPendingGraphPersist();
 
       const doc = await getDocument(documentId);
       if (!doc) return;
@@ -607,6 +798,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         units,
         graph: graph ?? null,
         isDemoMode: false,
+        graphHasSavedViewport: Boolean(graph),
+        zoomTier: graph ? resolveZoomTier(graph.viewport.zoom) : "meso",
         activeUnitIndex: units[0]?.unitIndex ?? 1,
         activeAnchor: null,
         selectedNodeId: graph?.nodes[0]?.id ?? null,
@@ -624,6 +817,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       const target = get().documents.find((d) => d.id === documentId);
       if (get().activeDocumentId === documentId) {
         get().synthesisState.abortController?.abort();
+        cancelPendingGraphPersist();
       }
 
       await deleteDocumentFromDb(documentId);
@@ -646,6 +840,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             units,
             graph: graph ?? null,
             isDemoMode: false,
+            graphHasSavedViewport: Boolean(graph),
+            zoomTier: graph ? resolveZoomTier(graph.viewport.zoom) : "meso",
             activeUnitIndex: units[0]?.unitIndex ?? 1,
             activeAnchor: null,
             selectedNodeId: graph?.nodes[0]?.id ?? null,
@@ -691,6 +887,21 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     }
   },
 
+  setRightPaneTab: (tab: StudioRightTab) => {
+    set({ rightPaneTab: tab });
+  },
+
+  syncZoomTier: (zoom: number, resetHysteresis = false) => {
+    set((state) => {
+      const nextTier = resolveZoomTier(
+        zoom,
+        resetHysteresis ? undefined : state.zoomTier,
+      );
+      if (nextTier === state.zoomTier) return state;
+      return { zoomTier: nextTier };
+    });
+  },
+
   setActiveUnitIndex: (unitIndex: number) => {
     const units = get().units;
     if (units.length === 0) return;
@@ -728,12 +939,162 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     }));
   },
 
+  focusAnchorFromNode: (nodeId: string, anchor: SourceAnchor) => {
+    set((state) => ({
+      selectedNodeId: nodeId,
+      activeUnitIndex: anchor.unitIndex,
+      activeAnchor: anchor,
+      anchorPulseNonce: state.anchorPulseNonce + 1,
+    }));
+  },
+
+  focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => {
+    set((state) => ({
+      selectedNodeId: nodeId,
+      rightPaneTab: "canvas",
+      canvasFocusTarget: {
+        nodeId,
+        nonce: (state.canvasFocusTarget?.nonce ?? 0) + 1,
+      },
+      ...(anchor
+        ? {
+            activeUnitIndex: anchor.unitIndex,
+            activeAnchor: anchor,
+            anchorPulseNonce: state.anchorPulseNonce + 1,
+          }
+        : {}),
+    }));
+  },
+
   clearActiveAnchor: () => {
     set({ activeAnchor: null });
   },
 
   selectNode: (nodeId: string | null) => {
     set({ selectedNodeId: nodeId });
+  },
+
+  pinNodePosition: (nodeId: string, position: { x: number; y: number }) => {
+    const current = get().graph;
+    if (!current) return;
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) return;
+
+    const nextX = Math.round(position.x);
+    const nextY = Math.round(position.y);
+    let changed = false;
+
+    const nextNodes = current.nodes.map((node) => {
+      if (node.id !== nodeId) return node;
+      changed = true;
+      return {
+        ...node,
+        position: { x: nextX, y: nextY },
+        data: {
+          ...node.data,
+          pinnedPosition: true,
+        },
+      };
+    });
+
+    if (!changed) return;
+
+    const updatedGraph: AtlasGraphRecord = {
+      ...current,
+      nodes: nextNodes,
+      updatedAt: Date.now(),
+    };
+
+    set({
+      graph: updatedGraph,
+      graphHasSavedViewport: true,
+    });
+
+    // Persist immediately after drag stop so F5 always restores the dragged coordinates
+    persistGraphNow(updatedGraph);
+  },
+
+  updateCanvasViewport: (viewport: AtlasViewport) => {
+    const current = get().graph;
+    if (!current) return;
+    if (
+      !Number.isFinite(viewport.x) ||
+      !Number.isFinite(viewport.y) ||
+      !Number.isFinite(viewport.zoom) ||
+      viewport.zoom <= 0
+    ) {
+      return;
+    }
+
+    const dx = Math.abs(current.viewport.x - viewport.x);
+    const dy = Math.abs(current.viewport.y - viewport.y);
+    const dz = Math.abs(current.viewport.zoom - viewport.zoom);
+    if (dx < 0.5 && dy < 0.5 && dz < 0.002) return;
+
+    const updatedGraph: AtlasGraphRecord = {
+      ...current,
+      viewport: {
+        x: Math.round(viewport.x * 100) / 100,
+        y: Math.round(viewport.y * 100) / 100,
+        zoom: Math.round(viewport.zoom * 1000) / 1000,
+      },
+      updatedAt: Date.now(),
+    };
+
+    set({
+      graph: updatedGraph,
+      graphHasSavedViewport: true,
+    });
+    schedulePersistGraph(updatedGraph, 240);
+  },
+
+  relayoutGraph: async (options?: RelayoutOptions) => {
+    const current = get().graph;
+    if (!current || current.nodes.length === 0) return;
+
+    const runId = ++layoutRequestSeq;
+    const docId = current.documentId;
+    set({ isLayouting: true });
+
+    try {
+      const result = await computeAtlasLayout(current.nodes, current.edges, {
+        direction: options?.direction ?? "RIGHT",
+        resetPinned: options?.resetPinned ?? false,
+      });
+
+      const latest = get().graph;
+      if (
+        runId !== layoutRequestSeq ||
+        !latest ||
+        latest.documentId !== docId
+      ) {
+        return;
+      }
+
+      const updatedGraph: AtlasGraphRecord = {
+        ...latest,
+        nodes: result.nodes,
+        updatedAt: Date.now(),
+      };
+
+      set((state) => ({
+        graph: updatedGraph,
+        isLayouting: false,
+        layoutNonce: state.layoutNonce + 1,
+        graphHasSavedViewport: false,
+        notice: options?.resetPinned
+          ? nextNotice(
+              "info",
+              `Đã sắp xếp lại toàn bộ ${result.nodes.length} nút bằng ELK Auto-Layout (${result.elapsedMs}ms).`,
+            )
+          : state.notice,
+      }));
+
+      persistGraphNow(updatedGraph);
+    } catch {
+      if (runId === layoutRequestSeq) {
+        set({ isLayouting: false });
+      }
+    }
   },
 
   setAtlasLanguage: (language: AtlasLanguage) => {
@@ -891,6 +1252,59 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       });
 
       const apiKey = getStoredGeminiApiKey();
+      const layoutScheduler = createDebouncedLayoutScheduler(
+        LAYOUT_STREAM_DEBOUNCE_MS,
+      );
+      let streamLayoutSeq = 0;
+
+      const scheduleStreamLayout = () => {
+        layoutScheduler.schedule(async () => {
+          const seq = ++streamLayoutSeq;
+          const liveState = get();
+          if (
+            liveState.synthesisState.abortController !== abortController ||
+            !liveState.graph ||
+            liveState.graph.nodes.length === 0
+          ) {
+            return;
+          }
+
+          const snapshot = liveState.graph;
+          try {
+            const layout = await computeAtlasLayout(
+              snapshot.nodes,
+              snapshot.edges,
+              { resetPinned: false },
+            );
+            if (seq !== streamLayoutSeq) return;
+            set((state) => {
+              if (
+                state.synthesisState.abortController !== abortController ||
+                !state.graph ||
+                state.graph.documentId !== snapshot.documentId
+              ) {
+                return state;
+              }
+              const posById = new Map(
+                layout.nodes.map((n) => [n.id, n.position]),
+              );
+              const nextNodes = state.graph.nodes.map((node) => {
+                if (node.data.pinnedPosition) return node;
+                const pos = posById.get(node.id);
+                return pos ? { ...node, position: pos } : node;
+              });
+              return {
+                graph: {
+                  ...state.graph,
+                  nodes: nextNodes,
+                },
+              };
+            });
+          } catch {
+            // Keep canvas responsive if an intermediate layout run fails
+          }
+        });
+      };
 
       const result = await streamAtlasAnalysis({
         payload,
@@ -912,20 +1326,37 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             if (state.synthesisState.abortController !== abortController) {
               return state;
             }
+            const mergedNodes = mergePreservedNodePositions(
+              partialGraph.nodes,
+              state.graph?.documentId === activeDocument.id
+                ? state.graph.nodes
+                : undefined,
+            );
             return {
-              graph: partialGraph,
+              graph: {
+                ...partialGraph,
+                nodes: mergedNodes,
+                viewport:
+                  state.graph?.documentId === activeDocument.id
+                    ? state.graph.viewport
+                    : partialGraph.viewport,
+              },
               synthesisState: {
                 ...state.synthesisState,
                 status: "streaming",
                 elapsedMs: event.elapsedMs,
-                nodeCount: partialGraph.nodes.length,
+                nodeCount: mergedNodes.length,
                 edgeCount: partialGraph.edges.length,
                 groundedAnchorCount: countGroundedAnchors(partialGraph),
               },
             };
           });
+
+          scheduleStreamLayout();
         },
       });
+
+      layoutScheduler.cancel();
 
       if (
         abortController.signal.aborted ||
@@ -934,7 +1365,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         return;
       }
 
-      const finalGraph = buildAtlasGraphFromSynthesis({
+      const rawFinalGraph = buildAtlasGraphFromSynthesis({
         document: activeDocument,
         units,
         batch: result.batch,
@@ -942,14 +1373,35 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         version: nextVersion,
       });
 
+      const currentLiveGraph = get().graph;
+      const mergedFinalNodes = mergePreservedNodePositions(
+        rawFinalGraph.nodes,
+        currentLiveGraph?.documentId === activeDocument.id
+          ? currentLiveGraph.nodes
+          : undefined,
+      );
+
+      const finalLayout = await computeAtlasLayout(
+        mergedFinalNodes,
+        rawFinalGraph.edges,
+        { resetPinned: false },
+      );
+
+      const finalGraph: AtlasGraphRecord = {
+        ...rawFinalGraph,
+        nodes: finalLayout.nodes,
+      };
+
       // Persist synthesized graph into Dexie `graphs` table for F5 persistence
       if (!isDemoMode) {
-        await saveGraph(finalGraph);
+        await saveGraph(sanitizeGraphForStorage(finalGraph));
       }
 
       const groundedCount = countGroundedAnchors(finalGraph);
-      set({
+      set((state) => ({
         graph: finalGraph,
+        graphHasSavedViewport: false,
+        layoutNonce: state.layoutNonce + 1,
         selectedNodeId: finalGraph.nodes[0]?.id ?? null,
         synthesisState: {
           status: "complete",
@@ -968,7 +1420,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             isDemoMode ? "." : " và lưu vào IndexedDB."
           }`,
         ),
-      });
+      }));
     } catch (error) {
       const currentController = get().synthesisState.abortController;
       if (currentController && currentController !== abortController) {

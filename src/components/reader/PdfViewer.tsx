@@ -20,6 +20,7 @@ interface PdfViewerProps {
   activeAnchor: SourceAnchor | null;
   anchorPulseNonce: number;
   onVisibleUnitChange: (unitIndex: number) => void;
+  onFocusActiveAnchorNode?: () => void;
 }
 
 interface PdfPageStageProps {
@@ -30,6 +31,7 @@ interface PdfPageStageProps {
   anchor: SourceAnchor | null;
   anchorPulseNonce: number;
   registerPageElement: (unitIndex: number, el: HTMLDivElement | null) => void;
+  onFocusActiveAnchorNode?: () => void;
 }
 
 function isRenderCancelled(error: unknown): boolean {
@@ -46,6 +48,7 @@ function PdfPageStage({
   anchor,
   anchorPulseNonce,
   registerPageElement,
+  onFocusActiveAnchorNode,
 }: PdfPageStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
@@ -173,6 +176,7 @@ function PdfPageStage({
             pulseNonce={anchorPulseNonce}
             confidence={anchor.confidence}
             label={`Trích dẫn nổi bật tại trang ${unit.unitIndex}`}
+            onClickHighlight={onFocusActiveAnchorNode}
           />
         ) : null}
       </div>
@@ -189,6 +193,7 @@ export function PdfViewer({
   activeAnchor,
   anchorPulseNonce,
   onVisibleUnitChange,
+  onFocusActiveAnchorNode,
 }: PdfViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -427,6 +432,7 @@ export function PdfViewer({
             anchor={activeAnchor}
             anchorPulseNonce={anchorPulseNonce}
             registerPageElement={registerPageElement}
+            onFocusActiveAnchorNode={onFocusActiveAnchorNode}
           />
         ))}
       </div>

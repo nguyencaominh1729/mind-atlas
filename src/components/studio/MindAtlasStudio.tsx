@@ -84,7 +84,7 @@ export default function MindAtlasStudio() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed right-4 bottom-4 z-50 max-w-md"
+          className="pointer-events-none fixed right-4 bottom-16 z-50 max-w-md"
         >
           {notice ? (
             <div
