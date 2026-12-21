@@ -10,6 +10,7 @@ import {
   FileJson,
   FileText,
   GitBranchPlus,
+  GitCompareArrows,
   GraduationCap,
   KeyRound,
   LayoutDashboard,
@@ -67,6 +68,7 @@ type PaletteAction =
   | { type: "toggle-reader" }
   | { type: "tab"; tab: "canvas" | "outline" | "bench" }
   | { type: "byok" }
+  | { type: "cross-atlas" }
   | { type: "export-json" }
   | { type: "export-md" }
   | { type: "export-png" }
@@ -106,6 +108,7 @@ interface PaletteItem {
     | "outline"
     | "bench"
     | "key"
+    | "cross-atlas"
     | "json"
     | "md"
     | "png"
@@ -184,6 +187,7 @@ export function CommandPalette({
   const deleteNode = useAtlasStore((s) => s.deleteNode);
   const setRightPaneTab = useAtlasStore((s) => s.setRightPaneTab);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
+  const setCrossAtlasModalOpen = useAtlasStore((s) => s.setCrossAtlasModalOpen);
   const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
   const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
   const exportWorkspacePng = useAtlasStore((s) => s.exportWorkspacePng);
@@ -351,14 +355,17 @@ export function CommandPalette({
       },
       ...documents.map((doc): PaletteItem => {
         const isCurrent = !isDemoMode && activeDocument?.id === doc.id;
+        const isCrossDoc = doc.workspaceKind === "cross";
         return {
           id: `doc:${doc.id}`,
           group: "documents",
           title: doc.title || doc.fileName,
-          subtitle: `${doc.fileName} · ${doc.unitCount} ${doc.format === "pdf" ? "trang" : "slide"}`,
-          meta: isCurrent ? "Đang mở" : doc.format.toUpperCase(),
-          keywords: `${doc.title} ${doc.fileName} ${doc.format} tai lieu da luu`,
-          icon: doc.format === "pptx" ? "pptx" : "pdf",
+          subtitle: isCrossDoc
+            ? `Cross-Atlas · ${doc.sourceDocumentIds?.length ?? 0} tài liệu nguồn · ${doc.unitCount} đơn vị`
+            : `${doc.fileName} · ${doc.unitCount} ${doc.format === "pdf" ? "trang" : "slide"}`,
+          meta: isCurrent ? "Đang mở" : isCrossDoc ? "CROSS" : doc.format.toUpperCase(),
+          keywords: `${doc.title} ${doc.fileName} ${doc.format} ${isCrossDoc ? "cross atlas da tai lieu" : ""} tai lieu da luu`,
+          icon: isCrossDoc ? "cross-atlas" : doc.format === "pptx" ? "pptx" : "pdf",
           action: { type: "select-doc", documentId: doc.id },
         };
       }),
@@ -454,6 +461,17 @@ export function CommandPalette({
         icon: "delete-node",
         disabled: !selectedNode || isSelectedSoleRoot || isStreaming,
         action: { type: "delete-node", nodeId: selectedNode?.id ?? "" },
+      },
+      {
+        id: "cmd:cross-atlas",
+        group: "actions",
+        title: "Tạo Cross-Atlas đa tài liệu",
+        subtitle: "Đối chiếu 2–4 tài liệu nguồn, phát hiện luận điểm củng cố & mâu thuẫn xuyên tài liệu",
+        meta: "V2.0",
+        keywords: "cross atlas cross-atlas tao da tai lieu multi document doi chieu so sanh",
+        icon: "cross-atlas",
+        disabled: isStreaming,
+        action: { type: "cross-atlas" },
       },
       {
         id: "cmd:generate",
@@ -736,6 +754,9 @@ export function CommandPalette({
         case "byok":
           setByokModalOpen(true);
           break;
+        case "cross-atlas":
+          setCrossAtlasModalOpen(true);
+          break;
         case "export-json":
           exportWorkspaceJson();
           break;
@@ -781,6 +802,7 @@ export function CommandPalette({
       setRightPaneTab,
       onToggleReader,
       setByokModalOpen,
+      setCrossAtlasModalOpen,
       exportWorkspaceJson,
       exportWorkspacePng,
       exportWorkspaceSvg,
@@ -883,6 +905,8 @@ export function CommandPalette({
     switch (item.icon) {
       case "demo":
         return <BookMarked className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
+      case "cross-atlas":
+        return <GitCompareArrows className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
       case "pptx":
         return <Presentation className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />;
       case "pdf":

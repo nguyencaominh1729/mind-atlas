@@ -77,6 +77,20 @@ function SemanticEdgeComponent({
   const isNearSelection = useAtlasStore(
     (s) => s.selectedNodeId === source || s.selectedNodeId === target,
   );
+  const isCrossDocumentEdge = useAtlasStore((s) => {
+    if (s.activeDocument?.workspaceKind !== "cross" || !s.graph) return false;
+    if ((data?.relation ?? "hierarchy") === "hierarchy") return false;
+    const srcNode = s.graph.nodes.find((n) => n.id === source);
+    const tgtNode = s.graph.nodes.find((n) => n.id === target);
+    if (!srcNode || !tgtNode) return false;
+    const srcDocs = srcNode.data.anchors
+      .map((a) => a.documentId)
+      .filter((d): d is string => Boolean(d));
+    const tgtDocs = tgtNode.data.anchors
+      .map((a) => a.documentId)
+      .filter((d): d is string => Boolean(d));
+    return srcDocs.some((sd) => tgtDocs.some((td) => sd !== td));
+  });
   const updateEdgeRelation = useAtlasStore((s) => s.updateEdgeRelation);
   const deleteEdge = useAtlasStore((s) => s.deleteEdge);
 
@@ -148,11 +162,12 @@ function SemanticEdgeComponent({
     data?.label?.trim() ||
     (relation !== "hierarchy" ? RELATION_LABEL_FALLBACK[relation] : "");
 
-  // Macro: always hide labels; Meso: hover/selected only; Micro: hover/selected or near selected node
+  // Macro: always hide labels; Meso: hover/selected OR explicit Cross-Atlas cross-document edge; Micro: hover/selected/near/cross-doc
   const shouldShowLabel =
     Boolean(labelText) &&
-    ((zoomTier === "meso" && (hovered || Boolean(selected))) ||
-      (zoomTier === "micro" && (hovered || Boolean(selected) || isNearSelection)));
+    ((zoomTier === "meso" && (hovered || Boolean(selected) || isCrossDocumentEdge)) ||
+      (zoomTier === "micro" &&
+        (hovered || Boolean(selected) || isNearSelection || isCrossDocumentEdge)));
 
   return (
     <>

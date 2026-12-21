@@ -1,3 +1,4 @@
+import { formatCrossNodeCitations } from "@/lib/ai/cross-atlas";
 import { estimateNodeDimensions } from "@/lib/layout/elk-layout";
 import type { ZoomTier } from "@/lib/layout/semantic-zoom";
 import { computeVisibleGraph } from "@/lib/layout/subtree";
@@ -8,12 +9,15 @@ import type {
   AtlasGraphRecord,
   AtlasNodeKind,
   DocumentFormat,
+  WorkspaceKind,
 } from "@/types/atlas";
 
 export interface AtlasExportDocumentMeta {
   title: string;
   format: DocumentFormat;
   fileName?: string;
+  workspaceKind?: WorkspaceKind;
+  sourceDocumentTitles?: readonly string[];
 }
 
 export interface RenderAtlasToSvgOptions {
@@ -236,6 +240,14 @@ function formatCitationChip(
   format: DocumentFormat,
   node: AtlasFlowNode,
 ): string {
+  const crossCitation = formatCrossNodeCitations(node, {
+    maxTitleLen: 24,
+    maxCount: 1,
+  });
+  if (crossCitation) {
+    return crossCitation;
+  }
+
   const unitIndices = Array.from(
     new Set(node.data.anchors.map((a) => a.unitIndex)),
   ).sort((a, b) => a - b);
@@ -743,14 +755,15 @@ export function renderAtlasToSvg(
       `      <text x="${round1(x + 29)}" y="${headerCenterY}" fill="${kindInfo.color}" font-family="${FONT_MONO}" font-size="10" font-weight="600" letter-spacing="0.8">${kindInfo.eyebrow}</text>`,
     );
 
-    // Citation chip
+    // Citation chip (clamped to never collide with left kind eyebrow)
     const citText = card.citation;
-    const citW = Math.max(46, Math.round(citText.length * 6.4 + 12));
+    const maxCitW = Math.max(88, w - 106);
+    const citW = Math.min(maxCitW, Math.max(46, Math.round(citText.length * 6.0 + 12)));
     const citX = round1(x + w - 14 - citW);
     const citY = round1(y + 13);
     lines.push(
       `      <rect x="${citX}" y="${citY}" width="${citW}" height="18" rx="4" fill="${STUDIO_PALETTE.chipFill}" stroke="${STUDIO_PALETTE.chipBorder}" stroke-width="1" />`,
-      `      <text x="${round1(citX + citW / 2)}" y="${round1(citY + 12.5)}" text-anchor="middle" fill="${STUDIO_PALETTE.textSecondary}" font-family="${FONT_MONO}" font-size="10" font-weight="500">${escapeXml(citText)}</text>`,
+      `      <text x="${round1(citX + citW / 2)}" y="${round1(citY + 12.5)}" text-anchor="middle" fill="${STUDIO_PALETTE.textSecondary}" font-family="${FONT_MONO}" font-size="9.5" font-weight="500">${escapeXml(citText)}</text>`,
     );
 
     // Collapsed hidden-descendants badge
@@ -923,6 +936,8 @@ export function renderAtlasToSvg(
           cards.length,
           documentMeta.format,
           zoomTier,
+          documentMeta.workspaceKind,
+          documentMeta.sourceDocumentTitles,
         )
       : "",
     `</svg>`,
@@ -939,16 +954,25 @@ function renderFooterBar(
   nodeCount: number,
   format: DocumentFormat,
   zoomTier: ZoomTier,
+  workspaceKind?: WorkspaceKind,
+  sourceDocumentTitles?: readonly string[],
 ): string {
   const barY = totalHeight - footerHeight;
   const textY = round1(barY + footerHeight / 2 + 4);
-  const maxTitleChars = Math.max(18, Math.floor((totalWidth - 260) / 7));
+  const maxTitleChars = Math.max(18, Math.floor((totalWidth - 280) / 7));
   const clippedTitle =
     docTitle.length > maxTitleChars
       ? `${docTitle.slice(0, maxTitleChars - 1).trimEnd()}…`
       : docTitle;
-  const caption = `MindAtlas · ${clippedTitle} · ${nodeCount} nút`;
-  const rightMeta = `${format.toUpperCase()} · ${zoomTier.toUpperCase()}`;
+  const sourceSuffix =
+    workspaceKind === "cross" && sourceDocumentTitles && sourceDocumentTitles.length > 0
+      ? ` · ${sourceDocumentTitles.length} nguồn`
+      : "";
+  const caption = `MindAtlas · ${clippedTitle} · ${nodeCount} nút${sourceSuffix}`;
+  const rightMeta =
+    workspaceKind === "cross"
+      ? `CROSS-ATLAS · ${zoomTier.toUpperCase()}`
+      : `${format.toUpperCase()} · ${zoomTier.toUpperCase()}`;
 
   return [
     `  <g id="atlas-footer">`,

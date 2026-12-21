@@ -60,6 +60,7 @@ export interface ConnectAtlasNodesInput {
 export interface CreateNodeFromSelectionInput {
   graph: AtlasGraphRecord;
   documentId: string;
+  documentTitle?: string;
   unit: DocumentUnit;
   unitKind: SourceUnitKind;
   selectedText: string;
@@ -812,6 +813,13 @@ export function createNodeFromSourceSelection(
     quote: cleanedText,
   });
 
+  if (anchor && input.documentTitle) {
+    anchor = {
+      ...anchor,
+      documentTitle: input.documentTitle,
+    };
+  }
+
   if (!anchor && input.fallbackRects && input.fallbackRects.length > 0) {
     const normalized = input.fallbackRects
       .map((r) => normalizeRect(r))
@@ -821,6 +829,7 @@ export function createNodeFromSourceSelection(
       anchor = {
         id: anchorId,
         documentId: input.documentId,
+        ...(input.documentTitle ? { documentTitle: input.documentTitle } : {}),
         unitKind: input.unitKind,
         unitIndex: input.unit.unitIndex,
         rects: merged,

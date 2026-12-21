@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnchorTestBenchPanel } from "@/components/studio/AnchorTestBenchPanel";
+import { getCrossDocumentAccent } from "@/lib/ai/cross-atlas";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type {
   AtlasEdgeRelation,
@@ -187,6 +188,7 @@ interface SynthesisInspectorProps {
 
 export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps = {}) {
   const activeDocument = useAtlasStore((s) => s.activeDocument);
+  const crossSourceDocuments = useAtlasStore((s) => s.crossSourceDocuments);
   const units = useAtlasStore((s) => s.units);
   const graph = useAtlasStore((s) => s.graph);
   const isDemoMode = useAtlasStore((s) => s.isDemoMode);
@@ -819,6 +821,25 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                           {data.anchors.length > 0 ? (
                             data.anchors.map((anchor) => {
                               const isAnchorActive = activeAnchor?.id === anchor.id;
+                              const isCross =
+                                activeDocument?.workspaceKind === "cross";
+                              const docIdx =
+                                isCross && anchor.documentId
+                                  ? crossSourceDocuments.findIndex(
+                                      (d) => d.id === anchor.documentId,
+                                    )
+                                  : -1;
+                              const accent =
+                                docIdx >= 0
+                                  ? getCrossDocumentAccent(docIdx)
+                                  : null;
+                              const unitText =
+                                anchor.unitKind === "pptx-slide"
+                                  ? `sl. ${String(anchor.unitIndex).padStart(2, "0")}`
+                                  : `p. ${String(anchor.unitIndex).padStart(2, "0")}`;
+                              const chipText = accent
+                                ? `${accent.shortTag} · ${unitText}`
+                                : formatCitationChip(format, anchor.unitIndex);
                               return (
                                 <button
                                   key={anchor.id}
@@ -830,19 +851,27 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                                     selectNode(node.id);
                                     focusAnchor(anchor);
                                   }}
-                                  title={`Nhảy tới ${formatCitationChip(format, anchor.unitIndex)} và highlight trích dẫn (độ tin cậy ${Math.round(anchor.confidence * 100)}%)`}
+                                  title={`Nhảy tới ${anchor.documentTitle ? `${anchor.documentTitle} · ${unitText}` : chipText} và highlight trích dẫn (độ tin cậy ${Math.round(anchor.confidence * 100)}%)`}
                                   className={`inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors duration-100 ${
                                     isAnchorActive
                                       ? "border-accent-amber bg-accent-amber text-text-on-accent"
                                       : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
                                   }`}
                                 >
-                                  <Crosshair
-                                    className="h-3 w-3"
-                                    strokeWidth={1.5}
-                                    aria-hidden="true"
-                                  />
-                                  <span>{formatCitationChip(format, anchor.unitIndex)}</span>
+                                  {accent ? (
+                                    <span
+                                      className="h-2 w-2 shrink-0 rounded-full border border-surface-base/40"
+                                      style={{ backgroundColor: accent.hex }}
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <Crosshair
+                                      className="h-3 w-3"
+                                      strokeWidth={1.5}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>{chipText}</span>
                                   <span className="text-[9.5px] opacity-80">
                                     {Math.round(anchor.confidence * 100)}%
                                   </span>

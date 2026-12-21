@@ -1,3 +1,4 @@
+import { formatCrossNodeCitations } from "@/lib/ai/cross-atlas";
 import { computeVisibleGraph } from "@/lib/layout/subtree";
 import type {
   AtlasFlowEdge,
@@ -72,6 +73,11 @@ function formatAnkiCitation(
   format: DocumentFormat,
   node: AtlasFlowNode,
 ): string {
+  const crossCitations = formatCrossNodeCitations(node);
+  if (crossCitations) {
+    return crossCitations;
+  }
+
   const unitIndices = Array.from(
     new Set(node.data.anchors.map((a) => a.unitIndex)),
   ).sort((a, b) => a - b);
@@ -233,6 +239,9 @@ export function buildAnkiFlashcards(
 
     const tagSet = new Set<string>();
     tagSet.add("mindatlas");
+    if (documentMeta.workspaceKind === "cross") {
+      tagSet.add("cross_atlas");
+    }
     const kindTag = normalizeAnkiTag(node.data.kind);
     if (kindTag) tagSet.add(kindTag);
     for (const rawTag of node.data.tags) {

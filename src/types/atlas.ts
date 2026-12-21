@@ -35,8 +35,10 @@ export interface CharRange {
 export interface SourceAnchor {
   /** Unique anchor id (e.g. "anc_p14_01") */
   id: string;
-  /** References AtlasDocument.id */
-  documentId: string;
+  /** Optional reference to source AtlasDocument.id (optional for v1.0-v1.4 backward compatibility) */
+  documentId?: string;
+  /** Optional display title of the source AtlasDocument (populated in v2.0 Cross-Atlas) */
+  documentTitle?: string;
   /** Whether the source unit is a PDF page or PPTX slide */
   unitKind: SourceUnitKind;
   /** 1-based page number (PDF) or 1-based slide index (PPTX) */
@@ -105,6 +107,8 @@ export interface DocumentOutlineItem {
 
 export type DocumentParseStatus = "parsing" | "ready" | "error";
 
+export type WorkspaceKind = "single" | "cross";
+
 export interface AtlasDocument {
   id: string;
   title: string;
@@ -127,6 +131,10 @@ export interface AtlasDocument {
   isScanned?: boolean;
   /** Optional v1.4 flag indicating whether detected scanned pages have completed OCR */
   ocrProcessed?: boolean;
+  /** Optional v2.0 workspace kind ("single" default vs "cross" multi-document comparison) */
+  workspaceKind?: WorkspaceKind;
+  /** Optional v2.0 ordered IDs of linked source AtlasDocuments (never duplicates binary blobs) */
+  sourceDocumentIds?: string[];
 }
 
 export type AtlasNodeKind =
@@ -256,7 +264,8 @@ export const charRangeSchema = z
 
 export const sourceAnchorSchema = z.object({
   id: z.string().min(1),
-  documentId: z.string().min(1),
+  documentId: z.string().min(1).optional(),
+  documentTitle: z.string().min(1).optional(),
   unitKind: sourceUnitKindSchema,
   unitIndex: z.number().int().min(1),
   rects: z.array(normalizedRectSchema),
@@ -309,6 +318,8 @@ export const documentOutlineItemSchema = z.object({
 
 export const documentParseStatusSchema = z.enum(["parsing", "ready", "error"]);
 
+export const workspaceKindSchema = z.enum(["single", "cross"]);
+
 export const atlasDocumentSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -326,6 +337,8 @@ export const atlasDocumentSchema = z.object({
   outline: z.array(documentOutlineItemSchema),
   isScanned: z.boolean().optional(),
   ocrProcessed: z.boolean().optional(),
+  workspaceKind: workspaceKindSchema.optional(),
+  sourceDocumentIds: z.array(z.string().min(1)).optional(),
 });
 
 export const atlasNodeKindSchema = z.enum([

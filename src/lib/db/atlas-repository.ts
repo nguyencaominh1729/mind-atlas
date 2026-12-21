@@ -1,5 +1,9 @@
 import { getAtlasDb, type StoredDocumentUnit } from "@/lib/db/atlas-db";
 import {
+  createInstantDemoBundle,
+  INSTANT_DEMO_DOCUMENT_ID,
+} from "@/lib/demo/instant-demo";
+import {
   atlasDocumentSchema,
   atlasGraphRecordSchema,
   documentUnitSchema,
@@ -25,6 +29,14 @@ export interface RestoredWorkspace {
   activeBlob: Blob | null;
   units: DocumentUnit[];
   graph: AtlasGraphRecord | null;
+  crossSourceDocuments?: AtlasDocument[];
+  activeReaderDocumentId?: string | null;
+}
+
+export interface SourceReaderBundle {
+  document: AtlasDocument | null;
+  blob: Blob | null;
+  units: DocumentUnit[];
 }
 
 /**
@@ -238,6 +250,85 @@ export async function saveGraph(graph: AtlasGraphRecord): Promise<void> {
 }
 
 /**
+ * Persists a v2.0 Cross-Atlas workspace document (`workspaceKind: "cross"`)
+ * storing only lightweight metadata & `sourceDocumentIds` references without
+ * duplicating any heavy binary PDF/PPTX blobs or parsed units.
+ */
+export async function saveCrossAtlasDocument(
+  doc: AtlasDocument,
+  graph?: AtlasGraphRecord,
+): Promise<void> {
+  const validDoc = atlasDocumentSchema.parse(doc);
+  const validGraph = graph ? atlasGraphRecordSchema.parse(graph) : undefined;
+  const db = getAtlasDb();
+
+  if (validGraph) {
+    await db.transaction("rw", [db.documents, db.graphs], async () => {
+      await db.documents.put(validDoc);
+      await db.graphs.put(validGraph);
+    });
+  } else {
+    await db.documents.put(validDoc);
+  }
+}
+
+/**
+ * Loads a single source document's metadata, binary Blob (if any), and parsed
+ * units for the Source Reader — seamlessly supporting both IndexedDB documents
+ * and the built-in Instant Demo bundle.
+ */
+export async function loadSourceReaderBundle(
+  documentId: string,
+): Promise<SourceReaderBundle> {
+  if (documentId === INSTANT_DEMO_DOCUMENT_ID) {
+    const demo = createInstantDemoBundle();
+    return {
+      document: demo.document,
+      blob: null,
+      units: demo.units,
+    };
+  }
+
+  const [document, blob, units] = await Promise.all([
+    getDocument(documentId),
+    getDocumentBlob(documentId),
+    getDocumentUnits(documentId),
+  ]);
+
+  return {
+    document: document ?? null,
+    blob: blob ?? null,
+    units,
+  };
+}
+
+/**
+ * Resolves ordered source `AtlasDocument` metadata records referenced by a
+ * Cross-Atlas workspace (`sourceDocumentIds`), skipping missing/deleted IDs.
+ */
+export async function resolveCrossSourceDocuments(
+  sourceDocumentIds: readonly string[],
+): Promise<AtlasDocument[]> {
+  const resolved: AtlasDocument[] = [];
+  const seen = new Set<string>();
+
+  for (const id of sourceDocumentIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (id === INSTANT_DEMO_DOCUMENT_ID) {
+      resolved.push(createInstantDemoBundle().document);
+      continue;
+    }
+    const found = await getDocument(id);
+    if (found && found.workspaceKind !== "cross") {
+      resolved.push(found);
+    }
+  }
+
+  return resolved;
+}
+
+/**
  * Atomically persists an imported `.mindatlas.json` workspace (metadata, text/span
  * units, and full graph with positions/pins/viewport/collapsedNodeIds) without
  * requiring the original binary PDF/PPTX blob.
@@ -340,6 +431,31 @@ export async function loadMostRecentWorkspace(): Promise<RestoredWorkspace> {
     (lastId ? documents.find((doc) => doc.id === lastId) : undefined) ??
     documents[0];
 
+  if (
+    activeDocument.workspaceKind === "cross" &&
+    activeDocument.sourceDocumentIds &&
+    activeDocument.sourceDocumentIds.length > 0
+  ) {
+    const [crossSourceDocuments, graph] = await Promise.all([
+      resolveCrossSourceDocuments(activeDocument.sourceDocumentIds),
+      getGraph(activeDocument.id),
+    ]);
+    const initialSourceId = crossSourceDocuments[0]?.id ?? null;
+    const readerBundle = initialSourceId
+      ? await loadSourceReaderBundle(initialSourceId)
+      : { document: null, blob: null, units: [] };
+
+    return {
+      documents,
+      activeDocument,
+      activeBlob: readerBundle.blob,
+      units: readerBundle.units,
+      graph: graph ?? null,
+      crossSourceDocuments,
+      activeReaderDocumentId: initialSourceId,
+    };
+  }
+
   const [activeBlob, units, graph] = await Promise.all([
     getDocumentBlob(activeDocument.id),
     getDocumentUnits(activeDocument.id),
@@ -352,5 +468,7 @@ export async function loadMostRecentWorkspace(): Promise<RestoredWorkspace> {
     activeBlob: activeBlob ?? null,
     units,
     graph: graph ?? null,
+    crossSourceDocuments: [],
+    activeReaderDocumentId: null,
   };
 }

@@ -14,10 +14,18 @@ import {
   AtlasSynthesisError,
   streamAtlasAnalysis,
 } from "@/lib/ai/client-stream";
+import {
+  buildCrossAtlasGraphFromSynthesis,
+  buildCrossDocumentPromptPayload,
+  summarizeCrossAtlasCoverage,
+  type CrossDocumentSourceBundle,
+} from "@/lib/ai/cross-atlas";
 import { buildAtlasGraphFromSynthesis } from "@/lib/ai/graph-mapper";
 import { mergeExpandedSubgraph } from "@/lib/ai/graph-merge";
 import {
   analyzeRequestSchema,
+  CROSS_ATLAS_MAX_SOURCES,
+  CROSS_ATLAS_MIN_SOURCES,
   freeTrialQuotaSchema,
   type AnalyzeErrorCode,
   type AnalyzeMode,
@@ -37,6 +45,9 @@ import {
   getLastActiveDocumentId,
   listDocuments,
   loadMostRecentWorkspace,
+  loadSourceReaderBundle,
+  resolveCrossSourceDocuments,
+  saveCrossAtlasDocument,
   saveDocumentBundle,
   saveGraph,
   saveImportedWorkspace,
@@ -232,6 +243,8 @@ interface AtlasStoreState {
   activeDocument: AtlasDocument | null;
   activeBlob: Blob | null;
   units: DocumentUnit[];
+  crossSourceDocuments: AtlasDocument[];
+  activeReaderDocumentId: string | null;
   graph: AtlasGraphRecord | null;
   collapsibleNodeIds: Record<string, true>;
   hiddenCountByParent: Record<string, number>;
@@ -264,6 +277,7 @@ interface AtlasStoreState {
   freeTrialQuota: FreeTrialQuota | null;
   isLoadingQuota: boolean;
   byokModalOpen: boolean;
+  crossAtlasModalOpen: boolean;
   commandPaletteOpen: boolean;
   notice: StudioNotice | null;
 
@@ -275,12 +289,21 @@ interface AtlasStoreState {
   cancelParsing: () => void;
   selectDocument: (documentId: string) => Promise<void>;
   deleteDocument: (documentId: string) => Promise<void>;
+  createCrossAtlasWorkspace: (
+    documentIds: string[],
+    title?: string,
+  ) => Promise<boolean>;
+  switchReaderDocument: (
+    documentId: string,
+    options?: { unitIndex?: number; anchor?: SourceAnchor },
+  ) => Promise<void>;
   setRightPaneTab: (tab: StudioRightTab) => void;
   syncZoomTier: (zoom: number, resetHysteresis?: boolean) => void;
   requestCanvasFit: () => void;
   requestCanvasZoomTier: (tier: ZoomTier) => void;
   setActiveUnitIndex: (unitIndex: number) => void;
   jumpToUnit: (unitIndex: number) => void;
+  focusAnchorInReader: (anchor: SourceAnchor) => Promise<void>;
   focusAnchor: (anchor: SourceAnchor) => void;
   focusAnchorFromNode: (nodeId: string, anchor: SourceAnchor) => void;
   focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => void;
@@ -313,6 +336,7 @@ interface AtlasStoreState {
   }) => string | null;
   setAtlasLanguage: (language: AtlasLanguage) => void;
   setByokModalOpen: (open: boolean) => void;
+  setCrossAtlasModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   saveByokKey: (apiKey: string) => void;
   removeByokKey: () => void;
@@ -336,6 +360,7 @@ interface AtlasStoreState {
 let noticeCounter = 1;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let layoutRequestSeq = 0;
+let readerSwitchSeq = 0;
 
 function cancelPendingGraphPersist(): void {
   if (persistTimer !== null) {
@@ -533,6 +558,13 @@ function createDocumentId(): string {
   return `doc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function createCrossWorkspaceId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `cross_${crypto.randomUUID()}`;
+  }
+  return `cross_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function countGroundedAnchors(graph: AtlasGraphRecord | null): number {
   if (!graph) return 0;
   let total = 0;
@@ -573,6 +605,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   activeDocument: null,
   activeBlob: null,
   units: [],
+  crossSourceDocuments: [],
+  activeReaderDocumentId: null,
   graph: null,
   collapsibleNodeIds: {},
   hiddenCountByParent: {},
@@ -605,6 +639,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   freeTrialQuota: null,
   isLoadingQuota: false,
   byokModalOpen: false,
+  crossAtlasModalOpen: false,
   commandPaletteOpen: false,
   notice: null,
 
@@ -661,6 +696,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           activeDocument: demo.document,
           activeBlob: null,
           units: demo.units,
+          crossSourceDocuments: [],
+          activeReaderDocumentId: null,
           graph: normalizedDemoGraph,
           ...deriveSubtreeMeta(normalizedDemoGraph),
           isDemoMode: true,
@@ -693,6 +730,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         activeDocument: workspace.activeDocument,
         activeBlob: workspace.activeBlob,
         units: workspace.units,
+        crossSourceDocuments: workspace.crossSourceDocuments ?? [],
+        activeReaderDocumentId: workspace.activeReaderDocumentId ?? null,
         graph: normalizedRestoredGraph,
         ...deriveSubtreeMeta(normalizedRestoredGraph),
         isDemoMode: false,
@@ -758,6 +797,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       activeDocument: demo.document,
       activeBlob: null,
       units: demo.units,
+      crossSourceDocuments: [],
+      activeReaderDocumentId: null,
       graph: normalizedDemoGraph,
       ...deriveSubtreeMeta(normalizedDemoGraph),
       isDemoMode: true,
@@ -851,6 +892,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           activeDocument: freshDoc,
           activeBlob: blob ?? null,
           units,
+          crossSourceDocuments: [],
+          activeReaderDocumentId: null,
           graph: normalizedExistingGraph,
           ...deriveSubtreeMeta(normalizedExistingGraph),
           isDemoMode: false,
@@ -1012,6 +1055,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         activeDocument: atlasDoc,
         activeBlob: blob,
         units: parsed.units,
+        crossSourceDocuments: [],
+        activeReaderDocumentId: null,
         graph: normalizedExistingGraph,
         ...deriveSubtreeMeta(normalizedExistingGraph),
         isDemoMode: false,
@@ -1095,30 +1140,60 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       await touchDocument(documentId);
       setLastActiveDocumentId(documentId);
 
-      const [documents, blob, units, graph] = await Promise.all([
+      const [documents, graph] = await Promise.all([
         listDocuments(),
-        getDocumentBlob(documentId),
-        getDocumentUnits(documentId),
         getGraph(documentId),
       ]);
       const freshDoc = documents.find((d) => d.id === documentId) ?? doc;
+
+      let blob: Blob | null = null;
+      let units: DocumentUnit[] = [];
+      let crossSourceDocuments: AtlasDocument[] = [];
+      let activeReaderDocumentId: string | null = null;
+
+      if (
+        freshDoc.workspaceKind === "cross" &&
+        freshDoc.sourceDocumentIds &&
+        freshDoc.sourceDocumentIds.length > 0
+      ) {
+        crossSourceDocuments = await resolveCrossSourceDocuments(
+          freshDoc.sourceDocumentIds,
+        );
+        const firstSourceId = crossSourceDocuments[0]?.id ?? null;
+        activeReaderDocumentId = firstSourceId;
+        if (firstSourceId) {
+          const bundle = await loadSourceReaderBundle(firstSourceId);
+          blob = bundle.blob;
+          units = bundle.units;
+        }
+      } else {
+        const [loadedBlob, loadedUnits] = await Promise.all([
+          getDocumentBlob(documentId),
+          getDocumentUnits(documentId),
+        ]);
+        blob = loadedBlob ?? null;
+        units = loadedUnits;
+      }
 
       const normalizedGraph = graph
         ? { ...graph, collapsedNodeIds: extractCollapsedNodeIds(graph) }
         : null;
 
-      set({
+      set((state) => ({
         documents,
         activeDocumentId: freshDoc.id,
         activeDocument: freshDoc,
-        activeBlob: blob ?? null,
+        activeBlob: blob,
         units,
+        crossSourceDocuments,
+        activeReaderDocumentId,
         graph: normalizedGraph,
         ...deriveSubtreeMeta(normalizedGraph),
         isDemoMode: false,
         graphHasSavedViewport: Boolean(normalizedGraph),
         zoomTier: normalizedGraph ? resolveZoomTier(normalizedGraph.viewport.zoom) : "meso",
         activeUnitIndex: units[0]?.unitIndex ?? 1,
+        navigationNonce: state.navigationNonce + 1,
         activeAnchor: null,
         selectedNodeId: normalizedGraph?.nodes[0]?.id ?? null,
         selectedEdgeId: null,
@@ -1127,7 +1202,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ocrState: buildIdleOcrState(freshDoc.id),
         synthesisState: buildIdleSynthesisState(normalizedGraph),
         expandingNodeId: null,
-      });
+      }));
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Không thể mở tài liệu đã chọn.";
@@ -1151,11 +1226,35 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         if (remaining.length > 0) {
           const nextDoc = remaining[0];
           setLastActiveDocumentId(nextDoc.id);
-          const [blob, units, graph] = await Promise.all([
-            getDocumentBlob(nextDoc.id),
-            getDocumentUnits(nextDoc.id),
-            getGraph(nextDoc.id),
-          ]);
+          const graph = await getGraph(nextDoc.id);
+          let blob: Blob | null = null;
+          let units: DocumentUnit[] = [];
+          let crossSourceDocuments: AtlasDocument[] = [];
+          let activeReaderDocumentId: string | null = null;
+
+          if (
+            nextDoc.workspaceKind === "cross" &&
+            nextDoc.sourceDocumentIds &&
+            nextDoc.sourceDocumentIds.length > 0
+          ) {
+            crossSourceDocuments = await resolveCrossSourceDocuments(
+              nextDoc.sourceDocumentIds,
+            );
+            activeReaderDocumentId = crossSourceDocuments[0]?.id ?? null;
+            if (activeReaderDocumentId) {
+              const bundle = await loadSourceReaderBundle(activeReaderDocumentId);
+              blob = bundle.blob;
+              units = bundle.units;
+            }
+          } else {
+            const [loadedBlob, loadedUnits] = await Promise.all([
+              getDocumentBlob(nextDoc.id),
+              getDocumentUnits(nextDoc.id),
+            ]);
+            blob = loadedBlob ?? null;
+            units = loadedUnits;
+          }
+
           const normalizedNextGraph = graph
             ? { ...graph, collapsedNodeIds: extractCollapsedNodeIds(graph) }
             : null;
@@ -1163,8 +1262,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             documents: remaining,
             activeDocumentId: nextDoc.id,
             activeDocument: nextDoc,
-            activeBlob: blob ?? null,
+            activeBlob: blob,
             units,
+            crossSourceDocuments,
+            activeReaderDocumentId,
             graph: normalizedNextGraph,
             ...deriveSubtreeMeta(normalizedNextGraph),
             isDemoMode: false,
@@ -1194,6 +1295,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             activeDocument: null,
             activeBlob: null,
             units: [],
+            crossSourceDocuments: [],
+            activeReaderDocumentId: null,
             graph: null,
             collapsibleNodeIds: {},
             hiddenCountByParent: {},
@@ -1214,17 +1317,206 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           });
         }
       } else {
-        set({
+        set((state) => ({
           documents: remaining,
+          crossSourceDocuments: state.crossSourceDocuments.filter(
+            (d) => d.id !== documentId,
+          ),
           notice: nextNotice(
             "info",
             `Đã xóa "${target?.fileName ?? documentId}" khỏi IndexedDB.`,
           ),
-        });
+        }));
       }
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Không thể xóa tài liệu.";
+      set({ notice: nextNotice("error", message) });
+    }
+  },
+
+  createCrossAtlasWorkspace: async (documentIds: string[], title?: string) => {
+    const uniqueIds = Array.from(
+      new Set(documentIds.map((id) => id.trim()).filter(Boolean)),
+    );
+
+    if (
+      uniqueIds.length < CROSS_ATLAS_MIN_SOURCES ||
+      uniqueIds.length > CROSS_ATLAS_MAX_SOURCES
+    ) {
+      set({
+        notice: nextNotice(
+          "warning",
+          `Hãy chọn từ ${CROSS_ATLAS_MIN_SOURCES} đến ${CROSS_ATLAS_MAX_SOURCES} tài liệu nguồn để tạo Cross-Atlas.`,
+        ),
+      });
+      return false;
+    }
+
+    try {
+      const loadedBundles = await Promise.all(
+        uniqueIds.map((id) => loadSourceReaderBundle(id)),
+      );
+
+      const validSources: Array<{
+        document: AtlasDocument;
+        blob: Blob | null;
+        units: DocumentUnit[];
+      }> = [];
+      for (const bundle of loadedBundles) {
+        if (
+          bundle.document &&
+          bundle.document.workspaceKind !== "cross" &&
+          bundle.units.length > 0
+        ) {
+          validSources.push({
+            document: bundle.document,
+            blob: bundle.blob,
+            units: bundle.units,
+          });
+        }
+      }
+
+      if (validSources.length < CROSS_ATLAS_MIN_SOURCES) {
+        set({
+          notice: nextNotice(
+            "error",
+            "Không đủ tài liệu nguồn hợp lệ có nội dung để đối chiếu Cross-Atlas.",
+          ),
+        });
+        return false;
+      }
+
+      get().parseState.abortController?.abort();
+      get().ocrState.abortController?.abort();
+      get().synthesisState.abortController?.abort();
+      cancelPendingGraphPersist();
+
+      const now = Date.now();
+      const firstDoc = validSources[0].document;
+      const defaultTitle =
+        validSources.length === 2
+          ? `${validSources[0].document.title} × ${validSources[1].document.title}`
+          : `${validSources[0].document.title} × ${validSources[1].document.title} (+${validSources.length - 2})`;
+      const workspaceTitle = (title?.trim() || defaultTitle).slice(0, 140);
+      const totalUnitCount = validSources.reduce(
+        (acc, src) => acc + src.units.length,
+        0,
+      );
+      const totalByteSize = validSources.reduce(
+        (acc, src) => acc + src.document.byteSize,
+        0,
+      );
+      const sourceIds = validSources.map((src) => src.document.id);
+
+      const crossDocument: AtlasDocument = {
+        id: createCrossWorkspaceId(),
+        title: workspaceTitle,
+        fileName: `${workspaceTitle} (Cross-Atlas)`,
+        format: firstDoc.format,
+        mimeType: firstDoc.mimeType,
+        byteSize: totalByteSize,
+        contentHash: `cross:${sourceIds.join("+")}:${now}`,
+        unitCount: totalUnitCount,
+        language: firstDoc.language || "vi",
+        parseStatus: "ready",
+        createdAt: now,
+        updatedAt: now,
+        outline: [],
+        workspaceKind: "cross",
+        sourceDocumentIds: sourceIds,
+      };
+
+      // Save metadata & sourceDocumentIds references only — never duplicate heavy blobs/units
+      await saveCrossAtlasDocument(crossDocument);
+      setLastActiveDocumentId(crossDocument.id);
+      const documents = await listDocuments();
+
+      const firstSource = validSources[0];
+      set((state) => ({
+        documents,
+        activeDocumentId: crossDocument.id,
+        activeDocument: crossDocument,
+        activeBlob: firstSource.blob,
+        units: firstSource.units,
+        crossSourceDocuments: validSources.map((s) => s.document),
+        activeReaderDocumentId: firstSource.document.id,
+        graph: null,
+        collapsibleNodeIds: {},
+        hiddenCountByParent: {},
+        isDemoMode: false,
+        graphHasSavedViewport: false,
+        rightPaneTab: "canvas",
+        zoomTier: "meso",
+        softLimitPrompt: null,
+        crossAtlasModalOpen: false,
+        parseState: { status: "idle", abortController: null },
+        ocrState: buildIdleOcrState(crossDocument.id),
+        synthesisState: buildIdleSynthesisState(null),
+        expandingNodeId: null,
+        activeUnitIndex: firstSource.units[0]?.unitIndex ?? 1,
+        navigationNonce: state.navigationNonce + 1,
+        activeAnchor: null,
+        selectedNodeId: null,
+        selectedEdgeId: null,
+        editingNodeId: null,
+        graphHistory: createGraphHistory(),
+      }));
+
+      await get().generateAtlas({ mode: "cross" });
+      return true;
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Không thể khởi tạo không gian đối chiếu Cross-Atlas.";
+      set({ notice: nextNotice("error", message) });
+      return false;
+    }
+  },
+
+  switchReaderDocument: async (
+    documentId: string,
+    options?: { unitIndex?: number; anchor?: SourceAnchor },
+  ) => {
+    const seq = ++readerSwitchSeq;
+    try {
+      const bundle = await loadSourceReaderBundle(documentId);
+      if (seq !== readerSwitchSeq) return;
+      if (!bundle.document || bundle.units.length === 0) return;
+
+      const requestedIndex =
+        options?.anchor?.unitIndex ?? options?.unitIndex ?? bundle.units[0].unitIndex;
+      const exactUnit = bundle.units.find((u) => u.unitIndex === requestedIndex);
+      const targetUnitIndex = exactUnit
+        ? exactUnit.unitIndex
+        : bundle.units[0].unitIndex;
+
+      set((state) => ({
+        activeReaderDocumentId: bundle.document!.id,
+        activeBlob: bundle.blob,
+        units: bundle.units,
+        activeUnitIndex: targetUnitIndex,
+        navigationNonce: state.navigationNonce + 1,
+        ...(options?.anchor
+          ? {
+              activeAnchor: options.anchor,
+              anchorPulseNonce: state.anchorPulseNonce + 1,
+            }
+          : {
+              activeAnchor:
+                state.activeAnchor &&
+                state.activeAnchor.documentId &&
+                state.activeAnchor.documentId !== bundle.document!.id
+                  ? null
+                  : state.activeAnchor,
+            }),
+      }));
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Không thể chuyển tài liệu trong Source Reader.";
       set({ notice: nextNotice("error", message) });
     }
   },
@@ -1295,21 +1587,36 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     }));
   },
 
-  focusAnchor: (anchor: SourceAnchor) => {
-    set((state) => ({
+  focusAnchorInReader: async (anchor: SourceAnchor) => {
+    const state = get();
+    const isCross = state.activeDocument?.workspaceKind === "cross";
+    if (
+      isCross &&
+      anchor.documentId &&
+      anchor.documentId !== state.activeReaderDocumentId
+    ) {
+      await get().switchReaderDocument(anchor.documentId, {
+        unitIndex: anchor.unitIndex,
+        anchor,
+      });
+      return;
+    }
+
+    set((prev) => ({
       activeUnitIndex: anchor.unitIndex,
+      navigationNonce: prev.navigationNonce + 1,
       activeAnchor: anchor,
-      anchorPulseNonce: state.anchorPulseNonce + 1,
+      anchorPulseNonce: prev.anchorPulseNonce + 1,
     }));
   },
 
+  focusAnchor: (anchor: SourceAnchor) => {
+    void get().focusAnchorInReader(anchor);
+  },
+
   focusAnchorFromNode: (nodeId: string, anchor: SourceAnchor) => {
-    set((state) => ({
-      selectedNodeId: nodeId,
-      activeUnitIndex: anchor.unitIndex,
-      activeAnchor: anchor,
-      anchorPulseNonce: state.anchorPulseNonce + 1,
-    }));
+    set({ selectedNodeId: nodeId });
+    void get().focusAnchorInReader(anchor);
   },
 
   focusNodeInCanvas: (nodeId: string, anchor?: SourceAnchor) => {
@@ -1341,6 +1648,14 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       }
     }
 
+    const currentState = get();
+    const needsCrossReaderSwitch = Boolean(
+      anchor &&
+        currentState.activeDocument?.workspaceKind === "cross" &&
+        anchor.documentId &&
+        anchor.documentId !== currentState.activeReaderDocumentId,
+    );
+
     set((state) => ({
       ...(updatedGraphForPersist
         ? {
@@ -1355,7 +1670,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         nodeId,
         nonce: (state.canvasFocusTarget?.nonce ?? 0) + 1,
       },
-      ...(anchor
+      ...(anchor && !needsCrossReaderSwitch
         ? {
             activeUnitIndex: anchor.unitIndex,
             activeAnchor: anchor,
@@ -1363,6 +1678,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           }
         : {}),
     }));
+
+    if (anchor && needsCrossReaderSwitch) {
+      void get().focusAnchorInReader(anchor);
+    }
 
     if (updatedGraphForPersist) {
       persistGraphNow(updatedGraphForPersist);
@@ -1981,10 +2300,19 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       ? cloneGraphSnapshot(state.graph)
       : null;
 
-    const unitKind = activeDocument.format === "pdf" ? "pdf-page" : "pptx-slide";
+    const isCrossWorkspace = activeDocument.workspaceKind === "cross";
+    const activeReaderDoc = isCrossWorkspace
+      ? state.crossSourceDocuments.find(
+          (d) => d.id === state.activeReaderDocumentId,
+        ) ??
+        state.crossSourceDocuments[0] ??
+        activeDocument
+      : activeDocument;
+    const unitKind = activeReaderDoc.format === "pdf" ? "pdf-page" : "pptx-slide";
     const result = createNodeFromSourceSelection({
       graph: baseGraph,
-      documentId: activeDocument.id,
+      documentId: activeReaderDoc.id,
+      ...(isCrossWorkspace ? { documentTitle: activeReaderDoc.title } : {}),
       unit,
       unitKind,
       selectedText,
@@ -2052,6 +2380,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
 
   setByokModalOpen: (open: boolean) => {
     set({ byokModalOpen: open });
+  },
+
+  setCrossAtlasModalOpen: (open: boolean) => {
+    set({ crossAtlasModalOpen: open });
   },
 
   setCommandPaletteOpen: (open: boolean) => {
@@ -2125,10 +2457,19 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       return;
     }
 
-    const { activeDocument, units, atlasLanguage, graph: previousGraph, isDemoMode } =
-      get();
+    const {
+      activeDocument,
+      units,
+      atlasLanguage,
+      graph: previousGraph,
+      isDemoMode,
+      crossSourceDocuments,
+    } = get();
 
-    if (!activeDocument || units.length === 0) {
+    const isCrossMode =
+      options?.mode === "cross" || activeDocument?.workspaceKind === "cross";
+
+    if (!activeDocument || (!isCrossMode && units.length === 0)) {
       set({
         notice: nextNotice(
           "warning",
@@ -2141,7 +2482,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     // Cancel any existing stream cleanly
     get().synthesisState.abortController?.abort();
 
-    const mode: AnalyzeMode = options?.mode ?? "initial";
+    const mode: AnalyzeMode = isCrossMode ? "cross" : (options?.mode ?? "initial");
     const apiKey = getStoredGeminiApiKey();
     const isFreeTrialRun = !apiKey;
     const abortController = new AbortController();
@@ -2151,55 +2492,114 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     let chunkCount = 0;
 
     try {
-      const chunked = chunkDocumentUnits(units, {
-        format: activeDocument.format,
-        outline: activeDocument.outline,
-        unitRange: options?.unitRange,
-      });
+      let crossSourceBundles: CrossDocumentSourceBundle[] = [];
+      let rawRequestPayload: Record<string, unknown>;
 
-      if (chunked.selectedUnits.length === 0) {
-        const emptyMessage =
-          "Không tìm thấy văn bản trích xuất hợp lệ để gửi lên đường ống tổng hợp AI.";
-        set({
-          synthesisState: {
-            ...buildIdleSynthesisState(previousGraph),
-            status: "error",
-            mode,
-            errorCode: "INVALID_REQUEST",
-            errorMessage: emptyMessage,
-          },
-          notice: nextNotice("error", emptyMessage),
+      if (isCrossMode) {
+        const sourceIds =
+          activeDocument.sourceDocumentIds &&
+          activeDocument.sourceDocumentIds.length > 0
+            ? activeDocument.sourceDocumentIds
+            : crossSourceDocuments.map((d) => d.id);
+
+        const loaded = await Promise.all(
+          sourceIds.map((id) => loadSourceReaderBundle(id)),
+        );
+        crossSourceBundles = loaded
+          .filter(
+            (b): b is { document: AtlasDocument; blob: Blob | null; units: DocumentUnit[] } =>
+              Boolean(b.document && b.units.length > 0),
+          )
+          .map((b) => ({ document: b.document, units: b.units }));
+
+        if (crossSourceBundles.length < CROSS_ATLAS_MIN_SOURCES) {
+          const emptyCrossMsg =
+            "Cross-Atlas cần ít nhất 2 tài liệu nguồn còn khả dụng trong thư viện cục bộ để đối chiếu.";
+          set({
+            synthesisState: {
+              ...buildIdleSynthesisState(previousGraph),
+              status: "error",
+              mode: "cross",
+              errorCode: "INVALID_REQUEST",
+              errorMessage: emptyCrossMsg,
+            },
+            notice: nextNotice("error", emptyCrossMsg),
+          });
+          return;
+        }
+
+        const crossPromptPayload =
+          buildCrossDocumentPromptPayload(crossSourceBundles);
+        chunkCount = crossPromptPayload.sources.length;
+        rawRequestPayload = {
+          documentId: activeDocument.id,
+          documentTitle: activeDocument.title,
+          format: activeDocument.format,
+          mode: "cross",
+          language: atlasLanguage,
+          detectedLanguage: activeDocument.language,
+          crossSources: crossPromptPayload.sources.map((src) => ({
+            docKey: src.docKey,
+            documentId: src.documentId,
+            title: src.title,
+            format: src.format,
+            outline: src.outline,
+            units: src.units,
+          })),
+        };
+      } else {
+        const chunked = chunkDocumentUnits(units, {
+          format: activeDocument.format,
+          outline: activeDocument.outline,
+          unitRange: options?.unitRange,
         });
-        return;
+
+        if (chunked.selectedUnits.length === 0) {
+          const emptyMessage =
+            "Không tìm thấy văn bản trích xuất hợp lệ để gửi lên đường ống tổng hợp AI.";
+          set({
+            synthesisState: {
+              ...buildIdleSynthesisState(previousGraph),
+              status: "error",
+              mode,
+              errorCode: "INVALID_REQUEST",
+              errorMessage: emptyMessage,
+            },
+            notice: nextNotice("error", emptyMessage),
+          });
+          return;
+        }
+
+        chunkCount = chunked.chunks.length;
+
+        const focusFlowNode = options?.focusNodeId
+          ? previousGraph?.nodes.find((n) => n.id === options.focusNodeId)
+          : undefined;
+
+        rawRequestPayload = {
+          documentId: activeDocument.id,
+          documentTitle: activeDocument.title,
+          format: activeDocument.format,
+          mode,
+          language: atlasLanguage,
+          detectedLanguage: activeDocument.language,
+          unitRange: chunked.appliedUnitRange ?? undefined,
+          outline: activeDocument.outline,
+          units: chunked.selectedUnits,
+          ...(mode === "expand" && focusFlowNode
+            ? {
+                focusNode: {
+                  nodeId: focusFlowNode.id,
+                  title: focusFlowNode.data.title,
+                  summary: focusFlowNode.data.summary,
+                  unitRange: focusFlowNode.data.unitRange,
+                },
+              }
+            : {}),
+        };
       }
 
-      chunkCount = chunked.chunks.length;
-
-      const focusFlowNode = options?.focusNodeId
-        ? previousGraph?.nodes.find((n) => n.id === options.focusNodeId)
-        : undefined;
-
-      const parsedPayload = analyzeRequestSchema.safeParse({
-        documentId: activeDocument.id,
-        documentTitle: activeDocument.title,
-        format: activeDocument.format,
-        mode,
-        language: atlasLanguage,
-        detectedLanguage: activeDocument.language,
-        unitRange: chunked.appliedUnitRange ?? undefined,
-        outline: activeDocument.outline,
-        units: chunked.selectedUnits,
-        ...(mode === "expand" && focusFlowNode
-          ? {
-              focusNode: {
-                nodeId: focusFlowNode.id,
-                title: focusFlowNode.data.title,
-                summary: focusFlowNode.data.summary,
-                unitRange: focusFlowNode.data.unitRange,
-              },
-            }
-          : {}),
-      });
+      const parsedPayload = analyzeRequestSchema.safeParse(rawRequestPayload);
 
       if (!parsedPayload.success) {
         const firstIssue = parsedPayload.error.issues[0];
@@ -2296,13 +2696,21 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         signal: abortController.signal,
         onPartial: (event) => {
           if (get().synthesisState.abortController !== abortController) return;
-          const partialGraph = buildAtlasGraphFromSynthesis({
-            document: activeDocument,
-            units,
-            batch: event.data,
-            isComplete: false,
-            version: nextVersion,
-          });
+          const partialGraph = isCrossMode
+            ? buildCrossAtlasGraphFromSynthesis({
+                workspaceDocument: activeDocument,
+                sources: crossSourceBundles,
+                batch: event.data,
+                isComplete: false,
+                version: nextVersion,
+              })
+            : buildAtlasGraphFromSynthesis({
+                document: activeDocument,
+                units,
+                batch: event.data,
+                isComplete: false,
+                version: nextVersion,
+              });
           if (partialGraph.nodes.length === 0) return;
 
           receivedAnyPartial = true;
@@ -2352,13 +2760,21 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         return;
       }
 
-      const rawFinalGraph = buildAtlasGraphFromSynthesis({
-        document: activeDocument,
-        units,
-        batch: result.batch,
-        isComplete: true,
-        version: nextVersion,
-      });
+      const rawFinalGraph = isCrossMode
+        ? buildCrossAtlasGraphFromSynthesis({
+            workspaceDocument: activeDocument,
+            sources: crossSourceBundles,
+            batch: result.batch,
+            isComplete: true,
+            version: nextVersion,
+          })
+        : buildAtlasGraphFromSynthesis({
+            document: activeDocument,
+            units,
+            batch: result.batch,
+            isComplete: true,
+            version: nextVersion,
+          });
 
       const currentLiveGraph = get().graph;
       const mergedFinalNodes = mergePreservedNodePositions(
@@ -2386,6 +2802,16 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       }
 
       const groundedCount = countGroundedAnchors(finalGraph);
+      const crossSummary = isCrossMode
+        ? summarizeCrossAtlasCoverage(finalGraph, crossSourceBundles)
+        : null;
+      const successMessage =
+        isCrossMode && crossSummary
+          ? `Đã tổng hợp Cross-Atlas gồm ${finalGraph.nodes.length} nút (${groundedCount} trích dẫn 0..1) và ${crossSummary.crossDocumentEdgeCounts.total} liên kết xuyên tài liệu (${crossSummary.crossDocumentEdgeCounts.supports} củng cố · ${crossSummary.crossDocumentEdgeCounts.contrasts} đối chiếu) từ ${crossSourceBundles.length} nguồn.`
+          : `Đã tổng hợp ${finalGraph.nodes.length} nút tri thức (${groundedCount} trích dẫn 0..1 đã định vị)${
+              isDemoMode ? "." : " và lưu vào IndexedDB."
+            }`;
+
       set((state) => ({
         graph: finalGraph,
         ...deriveSubtreeMeta(finalGraph),
@@ -2418,12 +2844,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           chunkCount,
           abortController: null,
         },
-        notice: nextNotice(
-          "success",
-          `Đã tổng hợp ${finalGraph.nodes.length} nút tri thức (${groundedCount} trích dẫn 0..1 đã định vị)${
-            isDemoMode ? "." : " và lưu vào IndexedDB."
-          }`,
-        ),
+        notice: nextNotice("success", successMessage),
       }));
 
       if (isFreeTrialRun) {
@@ -2981,7 +3402,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   exportWorkspaceSvg: () => {
-    const { activeDocument, graph } = get();
+    const { activeDocument, graph, crossSourceDocuments } = get();
     if (!activeDocument || !graph || graph.nodes.length === 0) {
       set({
         notice: nextNotice(
@@ -3002,6 +3423,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         title: activeDocument.title,
         format: activeDocument.format,
         fileName: activeDocument.fileName,
+        workspaceKind: activeDocument.workspaceKind,
+        sourceDocumentTitles: crossSourceDocuments.map((d) => d.title),
       });
       const fileName = buildExportFileName(activeDocument.title, ".svg");
       triggerBrowserDownload(
@@ -3027,7 +3450,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   exportWorkspacePng: async () => {
-    const { activeDocument, graph } = get();
+    const { activeDocument, graph, crossSourceDocuments } = get();
     if (!activeDocument || !graph || graph.nodes.length === 0) {
       set({
         notice: nextNotice(
@@ -3048,6 +3471,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         title: activeDocument.title,
         format: activeDocument.format,
         fileName: activeDocument.fileName,
+        workspaceKind: activeDocument.workspaceKind,
+        sourceDocumentTitles: crossSourceDocuments.map((d) => d.title),
       });
       const pngBlob = await renderSvgToPngBlob(svgContent, 2);
       const fileName = buildExportFileName(activeDocument.title, ".png");
@@ -3070,7 +3495,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   exportWorkspaceObsidianCanvas: () => {
-    const { activeDocument, graph } = get();
+    const { activeDocument, graph, crossSourceDocuments } = get();
     if (!activeDocument || !graph || graph.nodes.length === 0) {
       set({
         notice: nextNotice(
@@ -3091,6 +3516,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         title: activeDocument.title,
         format: activeDocument.format,
         fileName: activeDocument.fileName,
+        workspaceKind: activeDocument.workspaceKind,
+        sourceDocumentTitles: crossSourceDocuments.map((d) => d.title),
       });
       const fileName = buildExportFileName(activeDocument.title, ".canvas");
       triggerBrowserDownload(
@@ -3116,7 +3543,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   exportWorkspaceAnkiCsv: () => {
-    const { activeDocument, graph } = get();
+    const { activeDocument, graph, crossSourceDocuments } = get();
     if (!activeDocument || !graph || graph.nodes.length === 0) {
       set({
         notice: nextNotice(
@@ -3132,6 +3559,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         title: activeDocument.title,
         format: activeDocument.format,
         fileName: activeDocument.fileName,
+        workspaceKind: activeDocument.workspaceKind,
+        sourceDocumentTitles: crossSourceDocuments.map((d) => d.title),
       };
       const cards = buildAnkiFlashcards(graph, meta);
       if (cards.length === 0) {
@@ -3203,12 +3632,36 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       setLastActiveDocumentId(importedDoc.id);
       const documents = await listDocuments();
 
+      let importedCrossSources: AtlasDocument[] = [];
+      let importedReaderDocId: string | null = null;
+      let readerUnits = importedUnits;
+      let readerBlob: Blob | null = null;
+      if (
+        importedDoc.workspaceKind === "cross" &&
+        importedDoc.sourceDocumentIds &&
+        importedDoc.sourceDocumentIds.length > 0
+      ) {
+        importedCrossSources = await resolveCrossSourceDocuments(
+          importedDoc.sourceDocumentIds,
+        );
+        importedReaderDocId = importedCrossSources[0]?.id ?? null;
+        if (importedReaderDocId) {
+          const bundle = await loadSourceReaderBundle(importedReaderDocId);
+          if (bundle.units.length > 0) {
+            readerUnits = bundle.units;
+            readerBlob = bundle.blob;
+          }
+        }
+      }
+
       set((state) => ({
         documents,
         activeDocumentId: importedDoc.id,
         activeDocument: importedDoc,
-        activeBlob: null,
-        units: importedUnits,
+        activeBlob: readerBlob,
+        units: readerUnits,
+        crossSourceDocuments: importedCrossSources,
+        activeReaderDocumentId: importedReaderDocId,
         graph: importedGraph,
         ...deriveSubtreeMeta(importedGraph),
         isDemoMode: false,
@@ -3220,7 +3673,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ocrState: buildIdleOcrState(importedDoc.id),
         synthesisState: buildIdleSynthesisState(importedGraph),
         expandingNodeId: null,
-        activeUnitIndex: importedUnits[0]?.unitIndex ?? 1,
+        activeUnitIndex: readerUnits[0]?.unitIndex ?? 1,
         navigationNonce: state.navigationNonce + 1,
         activeAnchor: null,
         selectedNodeId: importedGraph.nodes[0]?.id ?? null,

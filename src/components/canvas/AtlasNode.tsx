@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Crosshair,
   GitBranchPlus,
+  GitCompareArrows,
   HelpCircle,
   Layers,
   Loader2,
@@ -18,8 +19,13 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 import { AtlasNodeEditor } from "@/components/canvas/AtlasNodeEditor";
+import {
+  formatShortDocumentLabel,
+  getCrossDocumentAccent,
+} from "@/lib/ai/cross-atlas";
 import { useAtlasStore } from "@/store/useAtlasStore";
 import type {
+  AtlasDocument,
   AtlasFlowNode,
   AtlasNodeKind,
   DocumentFormat,
@@ -92,6 +98,57 @@ function formatUnitRange(
   return start === end ? `p. ${start}` : `p. ${start}–${end}`;
 }
 
+function resolveCrossAnchorDisplay(
+  anchor: SourceAnchor,
+  crossSourceDocuments: readonly AtlasDocument[],
+  fallbackFormat: DocumentFormat,
+): {
+  accentHex: string | null;
+  compactLabel: string;
+  detailedLabel: string;
+  fullTooltip: string;
+} {
+  const unitTag =
+    anchor.unitKind === "pptx-slide"
+      ? `sl. ${String(anchor.unitIndex).padStart(2, "0")}`
+      : `p. ${String(anchor.unitIndex).padStart(2, "0")}`;
+
+  const docIdx = anchor.documentId
+    ? crossSourceDocuments.findIndex((doc) => doc.id === anchor.documentId)
+    : -1;
+
+  if (docIdx >= 0) {
+    const accent = getCrossDocumentAccent(docIdx);
+    const fullTitle =
+      anchor.documentTitle?.trim() || crossSourceDocuments[docIdx].title;
+    const shortTitle = formatShortDocumentLabel(fullTitle, 14);
+    return {
+      accentHex: accent.hex,
+      compactLabel: `${accent.shortTag} · ${unitTag}`,
+      detailedLabel: `${accent.shortTag} · ${shortTitle} · ${unitTag}`,
+      fullTooltip: `${accent.shortTag}: ${fullTitle} · ${unitTag}`,
+    };
+  }
+
+  if (anchor.documentTitle?.trim()) {
+    const shortTitle = formatShortDocumentLabel(anchor.documentTitle, 12);
+    return {
+      accentHex: "#E59A3C",
+      compactLabel: `${shortTitle} · ${unitTag}`,
+      detailedLabel: `${shortTitle} · ${unitTag}`,
+      fullTooltip: `${anchor.documentTitle} · ${unitTag}`,
+    };
+  }
+
+  const single = formatUnitChip(fallbackFormat, anchor.unitIndex);
+  return {
+    accentHex: null,
+    compactLabel: single,
+    detailedLabel: single,
+    fullTooltip: single,
+  };
+}
+
 function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   // Quantized Semantic Zoom tier only (synced once in ViewportZoomSync) —
   // never subscribes to continuous float zoom, preserving 60fps during pan/zoom.
@@ -114,6 +171,33 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
     return data.anchors.some((anchor) => anchor.id === aid) ? aid : null;
   });
   const format = useAtlasStore((s) => s.activeDocument?.format ?? "pptx");
+  const isCrossAtlas = useAtlasStore(
+    (s) => s.activeDocument?.workspaceKind === "cross",
+  );
+  const crossSourceDocuments = useAtlasStore((s) => s.crossSourceDocuments);
+  const isCrossLinkedNode = useAtlasStore((s) => {
+    if (s.activeDocument?.workspaceKind !== "cross" || !s.graph) return false;
+    const nodeDocIds = new Set(
+      data.anchors
+        .map((a) => a.documentId)
+        .filter((docId): docId is string => Boolean(docId)),
+    );
+    if (nodeDocIds.size === 0) return false;
+    for (const edge of s.graph.edges) {
+      const rel = edge.data?.relation ?? "hierarchy";
+      if (rel === "hierarchy") continue;
+      if (edge.source !== id && edge.target !== id) continue;
+      const otherId = edge.source === id ? edge.target : edge.source;
+      const otherNode = s.graph.nodes.find((n) => n.id === otherId);
+      if (!otherNode) continue;
+      for (const a of otherNode.data.anchors) {
+        if (a.documentId && !nodeDocIds.has(a.documentId)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
   const hasChildren = useAtlasStore((s) => Boolean(s.collapsibleNodeIds[id]));
   const hiddenCount = useAtlasStore((s) => s.hiddenCountByParent[id] ?? 0);
   const isExpandingThisNode = useAtlasStore((s) => s.expandingNodeId === id);
@@ -155,7 +239,13 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
   const isPinned = data.pinnedPosition === true;
   const isCollapsed = data.collapsed === true && hiddenCount > 0;
   const primaryAnchor: SourceAnchor | undefined = data.anchors[0];
-  const unitRangeLabel = formatUnitRange(format, data.unitRange);
+  const primaryAnchorMeta =
+    isCrossAtlas && primaryAnchor
+      ? resolveCrossAnchorDisplay(primaryAnchor, crossSourceDocuments, format)
+      : null;
+  const unitRangeLabel = primaryAnchorMeta
+    ? primaryAnchorMeta.compactLabel
+    : formatUnitRange(format, data.unitRange);
 
   const borderClass = isSelected
     ? "border-border-accent shadow-[0_0_0_1px_rgba(229,154,60,0.34)]"
@@ -391,6 +481,20 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                   Streaming
                 </span>
               ) : null}
+              {isCrossAtlas && isCrossLinkedNode ? (
+                <span
+                  data-testid="node-cross-badge"
+                  title="Nút có liên kết đối chiếu xuyên tài liệu"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent/60 bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.04em] text-accent-amber"
+                >
+                  <GitCompareArrows
+                    className="h-2.5 w-2.5 shrink-0"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                  Liên nguồn
+                </span>
+              ) : null}
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
@@ -477,17 +581,32 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               {primaryAnchor ? (
                 <button
                   type="button"
+                  data-testid="node-anchor-chip"
+                  data-anchor-id={primaryAnchor.id}
+                  data-anchor-doc-id={primaryAnchor.documentId ?? ""}
                   onClick={(e) => handleAnchorClick(e, primaryAnchor)}
-                  aria-label={`Xem trích dẫn ${formatUnitChip(format, primaryAnchor.unitIndex)} trong trình đọc nguồn`}
-                  title={`Nhảy tới ${formatUnitChip(format, primaryAnchor.unitIndex)} và đánh dấu đoạn gốc`}
-                  className={`nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
+                  aria-label={`Xem trích dẫn ${primaryAnchorMeta ? primaryAnchorMeta.fullTooltip : formatUnitChip(format, primaryAnchor.unitIndex)} trong trình đọc nguồn`}
+                  title={`Nhảy tới ${primaryAnchorMeta ? primaryAnchorMeta.fullTooltip : formatUnitChip(format, primaryAnchor.unitIndex)} và đánh dấu đoạn gốc`}
+                  className={`nodrag nokey inline-flex min-h-[24px] max-w-[195px] items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
                     activeAnchorIdOnNode === primaryAnchor.id
                       ? "border-accent-amber bg-accent-amber text-text-on-accent"
                       : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
                   }`}
                 >
-                  <Crosshair className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                  <span>{formatUnitChip(format, primaryAnchor.unitIndex)}</span>
+                  {primaryAnchorMeta?.accentHex ? (
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full border border-surface-base/40"
+                      style={{ backgroundColor: primaryAnchorMeta.accentHex }}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Crosshair className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  )}
+                  <span className="truncate">
+                    {primaryAnchorMeta
+                      ? primaryAnchorMeta.compactLabel
+                      : formatUnitChip(format, primaryAnchor.unitIndex)}
+                  </span>
                   {data.anchors.length > 1 ? (
                     <span className="opacity-80">+{data.anchors.length - 1}</span>
                   ) : null}
@@ -563,6 +682,20 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               {isStreaming ? (
                 <span className="rounded-[4px] border border-status-streaming/50 bg-status-streaming/10 px-1.5 py-0.2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-status-streaming">
                   Streaming
+                </span>
+              ) : null}
+              {isCrossAtlas && isCrossLinkedNode ? (
+                <span
+                  data-testid="node-cross-badge"
+                  title="Nút có liên kết đối chiếu xuyên tài liệu"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent/60 bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.04em] text-accent-amber"
+                >
+                  <GitCompareArrows
+                    className="h-2.5 w-2.5 shrink-0"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                  Liên nguồn
                 </span>
               ) : null}
             </div>
@@ -683,21 +816,48 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
               {data.anchors.length > 0 ? (
                 data.anchors.map((anchor) => {
                   const isAnchorActive = activeAnchorIdOnNode === anchor.id;
+                  const meta = isCrossAtlas
+                    ? resolveCrossAnchorDisplay(
+                        anchor,
+                        crossSourceDocuments,
+                        format,
+                      )
+                    : null;
                   return (
                     <button
                       key={anchor.id}
                       type="button"
+                      data-testid="node-anchor-chip"
+                      data-anchor-id={anchor.id}
+                      data-anchor-doc-id={anchor.documentId ?? ""}
                       onClick={(e) => handleAnchorClick(e, anchor)}
-                      aria-label={`Đối chiếu trích dẫn ${formatUnitChip(format, anchor.unitIndex)} (${Math.round(anchor.confidence * 100)}%)`}
-                      className={`nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
+                      title={
+                        meta
+                          ? `${meta.fullTooltip} (${Math.round(anchor.confidence * 100)}%)`
+                          : undefined
+                      }
+                      aria-label={`Đối chiếu trích dẫn ${meta ? meta.fullTooltip : formatUnitChip(format, anchor.unitIndex)} (${Math.round(anchor.confidence * 100)}%)`}
+                      className={`nodrag nokey inline-flex min-h-[24px] max-w-[235px] items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
                         isAnchorActive
                           ? "border-accent-amber bg-accent-amber text-text-on-accent"
                           : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
                       }`}
                     >
-                      <Crosshair className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                      <span>{formatUnitChip(format, anchor.unitIndex)}</span>
-                      <span className="opacity-75">
+                      {meta?.accentHex ? (
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full border border-surface-base/40"
+                          style={{ backgroundColor: meta.accentHex }}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Crosshair className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                      )}
+                      <span className="truncate">
+                        {meta
+                          ? meta.detailedLabel
+                          : formatUnitChip(format, anchor.unitIndex)}
+                      </span>
+                      <span className="shrink-0 opacity-75">
                         {Math.round(anchor.confidence * 100)}%
                       </span>
                     </button>

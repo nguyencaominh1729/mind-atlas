@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { ByokSettingsModal } from "@/components/studio/ByokSettingsModal";
 import { CommandPalette } from "@/components/studio/CommandPalette";
+import { CrossAtlasModal } from "@/components/studio/CrossAtlasModal";
 import { SplitWorkspace } from "@/components/studio/SplitWorkspace";
 import { TopBar } from "@/components/studio/TopBar";
 import { useAtlasStore } from "@/store/useAtlasStore";
@@ -42,6 +43,7 @@ export default function MindAtlasStudio() {
   const clearActiveAnchor = useAtlasStore((s) => s.clearActiveAnchor);
   const setCommandPaletteOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
+  const setCrossAtlasModalOpen = useAtlasStore((s) => s.setCrossAtlasModalOpen);
   const setEditingNodeId = useAtlasStore((s) => s.setEditingNodeId);
   const selectEdge = useAtlasStore((s) => s.selectEdge);
   const undoGraph = useAtlasStore((s) => s.undoGraph);
@@ -83,6 +85,9 @@ export default function MindAtlasStudio() {
         const state = useAtlasStore.getState();
         if (state.byokModalOpen) {
           setByokModalOpen(false);
+        }
+        if (state.crossAtlasModalOpen) {
+          setCrossAtlasModalOpen(false);
         }
         setCommandPaletteOpen(!state.commandPaletteOpen);
         return;
@@ -143,6 +148,7 @@ export default function MindAtlasStudio() {
     clearActiveAnchor,
     setCommandPaletteOpen,
     setByokModalOpen,
+    setCrossAtlasModalOpen,
     setEditingNodeId,
     selectEdge,
     undoGraph,
@@ -164,6 +170,7 @@ export default function MindAtlasStudio() {
         />
 
         <ByokSettingsModal />
+        <CrossAtlasModal />
         <CommandPalette
           onToggleReader={toggleReaderPane}
           onTriggerImport={triggerImportJson}

@@ -3,6 +3,7 @@ import {
   type GoogleLanguageModelOptions,
 } from "@ai-sdk/google";
 import { Output, streamText } from "ai";
+import { trimCrossSourcesToMaxUnits } from "@/lib/ai/cross-atlas";
 import {
   createAtlasNdjsonStream,
   NDJSON_HEADERS,
@@ -13,6 +14,7 @@ import { consumeFreeTrialQuota, extractClientIp } from "@/lib/ai/rate-limit";
 import {
   analyzeRequestSchema,
   atlasSynthesisBatchSchema,
+  crossAtlasSynthesisBatchSchema,
   resolveAuthorizedGeminiModelId,
   type AnalyzeRequest,
 } from "@/lib/ai/schemas";
@@ -101,7 +103,11 @@ export async function POST(request: Request): Promise<Response> {
 
     if (!quota.allowed) {
       const actionLabel =
-        effectivePayload.mode === "expand" ? "đào sâu nhánh" : "tạo Atlas";
+        effectivePayload.mode === "expand"
+          ? "đào sâu nhánh"
+          : effectivePayload.mode === "cross"
+            ? "tạo Cross-Atlas"
+            : "tạo Atlas";
       return new Response(
         JSON.stringify({
           type: "error",
@@ -122,7 +128,21 @@ export async function POST(request: Request): Promise<Response> {
 
     trialQuotaRemaining = quota.remaining;
 
-    if (effectivePayload.units.length > quota.maxFreeUnits) {
+    if (effectivePayload.mode === "cross" && effectivePayload.crossSources) {
+      const totalCrossUnits = effectivePayload.crossSources.reduce(
+        (acc, src) => acc + src.units.length,
+        0,
+      );
+      if (totalCrossUnits > quota.maxFreeUnits) {
+        effectivePayload = {
+          ...effectivePayload,
+          crossSources: trimCrossSourcesToMaxUnits(
+            effectivePayload.crossSources,
+            quota.maxFreeUnits,
+          ),
+        };
+      }
+    } else if (effectivePayload.units.length > quota.maxFreeUnits) {
       const trimmedUnits = effectivePayload.units.slice(0, quota.maxFreeUnits);
       const minKeptUnit = trimmedUnits[0]?.unitIndex ?? 1;
       const maxKeptUnit =
@@ -159,11 +179,16 @@ export async function POST(request: Request): Promise<Response> {
 
     let capturedStreamError: unknown = null;
 
+    const outputSchema =
+      effectivePayload.mode === "cross"
+        ? crossAtlasSynthesisBatchSchema
+        : atlasSynthesisBatchSchema;
+
     const result = streamText({
       model,
       system,
       prompt,
-      output: Output.object({ schema: atlasSynthesisBatchSchema }),
+      output: Output.object({ schema: outputSchema }),
       abortSignal: request.signal,
       providerOptions: {
         google: googleOptions,

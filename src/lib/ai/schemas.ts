@@ -61,7 +61,10 @@ export const ANALYZE_HARD_LIMITS = {
   maxEdgesPerBatch: 140,
 } as const;
 
-export const analyzeModeSchema = z.enum(["initial", "expand"]);
+export const CROSS_ATLAS_MIN_SOURCES = 2;
+export const CROSS_ATLAS_MAX_SOURCES = 4;
+
+export const analyzeModeSchema = z.enum(["initial", "expand", "cross"]);
 export type AnalyzeMode = z.infer<typeof analyzeModeSchema>;
 
 export const atlasLanguageSchema = z.enum(["auto", "vi", "en"]);
@@ -93,11 +96,33 @@ export const analyzeFocusNodeSchema = z.object({
 });
 export type AnalyzeFocusNode = z.infer<typeof analyzeFocusNodeSchema>;
 
+export const analyzeCrossSourceSchema = z.object({
+  docKey: z
+    .string()
+    .trim()
+    .regex(/^DOC_[1-4]$/, "docKey phải có định dạng từ DOC_1 đến DOC_4."),
+  documentId: z.string().trim().min(1).max(128),
+  title: z.string().trim().min(1).max(300),
+  format: documentFormatSchema,
+  outline: z
+    .array(analyzeOutlineInputSchema)
+    .max(ANALYZE_HARD_LIMITS.maxOutlineItems)
+    .default([]),
+  units: z
+    .array(analyzeUnitInputSchema)
+    .min(1, "Mỗi tài liệu nguồn cần ít nhất 1 trang hoặc slide.")
+    .max(
+      ANALYZE_HARD_LIMITS.maxUnitsPerRequest,
+      `Vượt quá giới hạn tối đa ${ANALYZE_HARD_LIMITS.maxUnitsPerRequest} trang/slide mỗi yêu cầu.`,
+    ),
+});
+export type AnalyzeCrossSourceInput = z.infer<typeof analyzeCrossSourceSchema>;
+
 export const analyzeRequestSchema = z
   .object({
     documentId: z.string().trim().min(1).max(128),
     documentTitle: z.string().trim().min(1).max(300),
-    format: documentFormatSchema,
+    format: documentFormatSchema.default("pdf"),
     mode: analyzeModeSchema.default("initial"),
     language: atlasLanguageSchema.default("auto"),
     detectedLanguage: z.string().trim().min(1).max(24).optional(),
@@ -108,14 +133,89 @@ export const analyzeRequestSchema = z
       .default([]),
     units: z
       .array(analyzeUnitInputSchema)
-      .min(1, "Cần ít nhất 1 trang hoặc slide để phân tích.")
       .max(
         ANALYZE_HARD_LIMITS.maxUnitsPerRequest,
         `Vượt quá giới hạn tối đa ${ANALYZE_HARD_LIMITS.maxUnitsPerRequest} trang/slide mỗi yêu cầu.`,
-      ),
+      )
+      .default([]),
+    crossSources: z.array(analyzeCrossSourceSchema).optional(),
     focusNode: analyzeFocusNodeSchema.optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.mode === "cross") {
+      const sources = data.crossSources;
+      if (
+        !sources ||
+        sources.length < CROSS_ATLAS_MIN_SOURCES ||
+        sources.length > CROSS_ATLAS_MAX_SOURCES
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["crossSources"],
+          message: `Chế độ Cross-Atlas yêu cầu từ ${CROSS_ATLAS_MIN_SOURCES} đến ${CROSS_ATLAS_MAX_SOURCES} tài liệu nguồn.`,
+        });
+        return;
+      }
+
+      const seenKeys = new Set<string>();
+      const seenDocIds = new Set<string>();
+      let totalUnits = 0;
+      let totalChars = 0;
+
+      for (const source of sources) {
+        if (seenKeys.has(source.docKey)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["crossSources"],
+            message: `Trùng mã định danh tài liệu nguồn ${source.docKey}.`,
+          });
+        }
+        seenKeys.add(source.docKey);
+
+        if (seenDocIds.has(source.documentId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["crossSources"],
+            message: `Tài liệu "${source.title}" bị chọn lặp lại trong danh sách đối chiếu.`,
+          });
+        }
+        seenDocIds.add(source.documentId);
+
+        totalUnits += source.units.length;
+        for (const unit of source.units) {
+          totalChars +=
+            unit.text.length +
+            (unit.speakerNotes?.length ?? 0) +
+            (unit.heading?.length ?? 0);
+        }
+      }
+
+      if (totalUnits > ANALYZE_HARD_LIMITS.maxUnitsPerRequest) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["crossSources"],
+          message: `Tổng số trang/slide (${totalUnits}) vượt giới hạn tối đa ${ANALYZE_HARD_LIMITS.maxUnitsPerRequest} mỗi yêu cầu Cross-Atlas.`,
+        });
+      }
+
+      if (totalChars > ANALYZE_HARD_LIMITS.maxTotalCharsPerRequest) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["crossSources"],
+          message: `Tổng dung lượng văn bản (${totalChars} ký tự) vượt giới hạn tối đa ${ANALYZE_HARD_LIMITS.maxTotalCharsPerRequest} ký tự mỗi yêu cầu.`,
+        });
+      }
+      return;
+    }
+
+    if (data.units.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["units"],
+        message: "Cần ít nhất 1 trang hoặc slide để phân tích.",
+      });
+    }
+
     let totalChars = 0;
     for (const unit of data.units) {
       totalChars +=
@@ -182,11 +282,63 @@ export const aiSynthesisNodeSchema = z.object({
     .describe(
       "Exact 8-28 word substring copied verbatim from the cited [UNIT ...] source text for client-side 0..1 bounding box grounding",
     ),
+  sourceDocKey: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Optional source document key ('DOC_1'..'DOC_4' or 'CROSS') populated in cross-document synthesis mode",
+    ),
   tags: z
     .array(z.string())
     .describe("1-3 concise lowercase metadata tags"),
 });
 export type AiSynthesisNode = z.infer<typeof aiSynthesisNodeSchema>;
+
+/**
+ * Constrained Gemini structured-output node schema for `mode: "cross"` requiring
+ * explicit `sourceDocKey` attribution on every node.
+ */
+export const crossAiSynthesisNodeSchema = z.object({
+  id: z
+    .string()
+    .describe("Stable short snake_case ID, e.g. 'root_0', 'sec_1', 'con_1_1', 'ev_1_1', 'q_1'"),
+  parentId: z
+    .string()
+    .nullable()
+    .describe("Parent node id for hierarchy, or null for the root node"),
+  kind: atlasNodeKindSchema.describe(
+    "Semantic node kind: root | section | concept | evidence | question",
+  ),
+  title: z
+    .string()
+    .describe("Concise scannable heading (4-12 words)"),
+  summary: z
+    .string()
+    .describe("Dense 1-3 sentence synthesis"),
+  keyPoints: z
+    .array(z.string())
+    .describe("2-4 concise bullet takeaways"),
+  sourceDocKey: z
+    .string()
+    .describe(
+      "Source document key ('DOC_1'..'DOC_4') grounding this node, or 'CROSS' only for the unified root/theme node",
+    ),
+  unitIndex: z
+    .number()
+    .describe("Primary 1-based page or slide integer number within sourceDocKey"),
+  unitEndIndex: z
+    .number()
+    .describe("Inclusive ending 1-based page or slide integer number (>= unitIndex)"),
+  verbatimQuote: z
+    .string()
+    .describe(
+      "Exact 8-28 word substring copied verbatim from the cited [DOC_k · UNIT ...] block in its original language (empty string allowed only for CROSS root node)",
+    ),
+  tags: z
+    .array(z.string())
+    .describe("1-3 concise lowercase metadata tags"),
+});
 
 export const aiSynthesisEdgeSchema = z.object({
   id: z.string().describe("Stable edge id, e.g. 'e_root_sec1'"),
@@ -218,6 +370,18 @@ export const atlasSynthesisBatchSchema = z.object({
 });
 export type AtlasSynthesisBatch = z.infer<typeof atlasSynthesisBatchSchema>;
 
+export const crossAtlasSynthesisBatchSchema = z.object({
+  documentLanguage: z
+    .string()
+    .describe("ISO-639-1 language tag of generated node prose, e.g. 'vi' or 'en'"),
+  nodes: z
+    .array(crossAiSynthesisNodeSchema)
+    .describe("Flat ordered list of cross-document knowledge nodes attributed by sourceDocKey"),
+  edges: z
+    .array(aiSynthesisEdgeSchema)
+    .describe("Flat list of directed hierarchy and cross-document supports/contrasts/references edges"),
+});
+
 /**
  * Partial structured output schema for streaming deltas before final validation.
  */
@@ -232,6 +396,7 @@ export const partialAiSynthesisNodeSchema = z.object({
   unitEndIndex: z.number().optional(),
   verbatimQuote: z.string().optional(),
   verbatimExcerpt: z.string().optional(),
+  sourceDocKey: z.string().nullable().optional(),
   tags: z.array(z.string().optional()).optional(),
 });
 export type PartialAiSynthesisNode = z.infer<typeof partialAiSynthesisNodeSchema>;

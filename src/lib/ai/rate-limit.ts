@@ -10,7 +10,7 @@ const KEY_PREFIX = "mindatlas:rl";
 const MAX_IP_LENGTH = 64;
 
 export type RateLimitBackend = "upstash" | "memory";
-type RateLimitBucket = AnalyzeMode | "ocr";
+type RateLimitBucket = "initial" | "expand" | "ocr";
 
 export interface RateLimitOptions {
   now?: () => Date;
@@ -347,7 +347,8 @@ export async function consumeFreeTrialQuota(
   const { dateKey, resetAt } = getUtcDayWindow(now);
   const { limitGenerate, limitExpand, maxFreeUnits } = getFreeTrialLimits();
   const limit = mode === "expand" ? limitExpand : limitGenerate;
-  const key = buildRateLimitKey(ip, mode, dateKey);
+  const bucket: RateLimitBucket = mode === "expand" ? "expand" : "initial";
+  const key = buildRateLimitKey(ip, bucket, dateKey);
 
   const upstash = resolveUpstashConfig();
   if (upstash) {

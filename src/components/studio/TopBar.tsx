@@ -10,6 +10,7 @@ import {
   FileImage,
   FileJson,
   FileText,
+  GitCompareArrows,
   Globe,
   GraduationCap,
   KeyRound,
@@ -55,6 +56,7 @@ export function TopBar({
   const deleteDocument = useAtlasStore((s) => s.deleteDocument);
   const setAtlasLanguage = useAtlasStore((s) => s.setAtlasLanguage);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
+  const setCrossAtlasModalOpen = useAtlasStore((s) => s.setCrossAtlasModalOpen);
   const setCommandPaletteOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
   const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
   const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
@@ -168,8 +170,8 @@ export function TopBar({
   return (
     <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
       {/* Left: Brand, Panel Toggle, Document Switcher */}
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex items-center gap-2 pr-0.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 pr-0.5">
           <span className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-border-accent bg-accent-amber-soft text-accent-amber">
             <Compass className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </span>
@@ -180,11 +182,11 @@ export function TopBar({
             data-testid="topbar-version-badge"
             className="hidden rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber sm:inline-block"
           >
-            V1.4
+            V2.0
           </span>
         </div>
 
-        <div className="h-4 w-px bg-border-hairline" aria-hidden="true" />
+        <div className="h-4 w-px shrink-0 bg-border-hairline" aria-hidden="true" />
 
         <button
           type="button"
@@ -195,30 +197,36 @@ export function TopBar({
               ? "Mở bảng trình đọc tài liệu nguồn"
               : "Thu gọn bảng trình đọc tài liệu nguồn"
           }
-          className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-transparent px-2 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-hairline hover:bg-surface-elevated hover:text-text-primary"
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] border border-transparent px-2 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-hairline hover:bg-surface-elevated hover:text-text-primary"
         >
           {isReaderCollapsed ? (
             <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           ) : (
             <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           )}
-          <span className="hidden lg:inline">Nguồn</span>
-          <kbd className="hidden rounded-[4px] border border-border-hairline bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-text-tertiary lg:inline">
+          <span className="hidden xl:inline">Nguồn</span>
+          <kbd className="hidden rounded-[4px] border border-border-hairline bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-text-tertiary xl:inline">
             [
           </kbd>
         </button>
 
         {/* Saved IndexedDB Document Switcher */}
-        <div ref={menuContainerRef} className="relative min-w-0">
+        <div ref={menuContainerRef} className="relative min-w-0 max-w-[210px] flex-1 xl:max-w-[260px]">
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-expanded={menuOpen}
             aria-haspopup="menu"
-            className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 text-[12px] font-medium text-text-primary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay sm:max-w-[260px]"
+            className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 text-[12px] font-medium text-text-primary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay"
           >
             {isDemoMode ? (
               <BookMarked
+                className="h-3.5 w-3.5 shrink-0 text-accent-amber"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+            ) : activeDocument?.workspaceKind === "cross" ? (
+              <GitCompareArrows
                 className="h-3.5 w-3.5 shrink-0 text-accent-amber"
                 strokeWidth={1.5}
                 aria-hidden="true"
@@ -239,9 +247,11 @@ export function TopBar({
             <span className="truncate">
               {isDemoMode
                 ? "Instant Demo · MindAtlas"
-                : activeDocument
-                  ? activeDocument.fileName
-                  : "Thư viện IndexedDB (0)"}
+                : activeDocument?.workspaceKind === "cross"
+                  ? activeDocument.title
+                  : activeDocument
+                    ? activeDocument.fileName
+                    : "Thư viện IndexedDB (0)"}
             </span>
             <span className="rounded-[4px] bg-surface-subtle px-1 font-mono text-[10px] tabular-nums text-text-tertiary">
               {documents.length}
@@ -334,7 +344,13 @@ export function TopBar({
                           }}
                           className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"
                         >
-                          {doc.format === "pptx" ? (
+                          {doc.workspaceKind === "cross" ? (
+                            <GitCompareArrows
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-amber"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          ) : doc.format === "pptx" ? (
                             <Presentation
                               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-sage"
                               strokeWidth={1.5}
@@ -350,7 +366,7 @@ export function TopBar({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate text-[12px] font-medium text-text-primary">
-                                {doc.fileName}
+                                {doc.workspaceKind === "cross" ? doc.title : doc.fileName}
                               </span>
                               {isActive ? (
                                 <Check
@@ -361,11 +377,23 @@ export function TopBar({
                               ) : null}
                             </div>
                             <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] tabular-nums text-text-tertiary">
-                              <span>{doc.format.toUpperCase()}</span>
-                              <span>
-                                {doc.unitCount} {doc.format === "pdf" ? "tr." : "sl."}
-                              </span>
-                              <span>{formatByteSize(doc.byteSize)}</span>
+                              {doc.workspaceKind === "cross" ? (
+                                <>
+                                  <span className="text-accent-amber">CROSS</span>
+                                  <span>
+                                    {doc.sourceDocumentIds?.length ?? 0} nguồn
+                                  </span>
+                                  <span>{doc.unitCount} đơn vị</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>{doc.format.toUpperCase()}</span>
+                                  <span>
+                                    {doc.unitCount} {doc.format === "pdf" ? "tr." : "sl."}
+                                  </span>
+                                  <span>{formatByteSize(doc.byteSize)}</span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </button>
@@ -419,6 +447,27 @@ export function TopBar({
           </div>
         ) : null}
 
+        {/* Cross-Atlas Multi-Document Trigger */}
+        <button
+          type="button"
+          data-testid="topbar-cross-atlas-btn"
+          onClick={() => setCrossAtlasModalOpen(true)}
+          aria-label="Mở hộp thoại tạo Cross-Atlas đối chiếu đa tài liệu"
+          title="Multi-Document Cross-Atlas — Đối chiếu 2–4 tài liệu"
+          className={`inline-flex h-7 items-center gap-1.5 rounded-[6px] border px-2 text-[12px] font-medium transition-colors duration-100 ${
+            activeDocument?.workspaceKind === "cross"
+              ? "border-border-accent bg-accent-amber-soft text-accent-amber"
+              : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
+          }`}
+        >
+          <GitCompareArrows
+            className="h-3.5 w-3.5 shrink-0"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+          <span className="hidden md:inline">Cross-Atlas</span>
+        </button>
+
         {/* Command Palette Trigger (⌘K / Ctrl+K) */}
         <button
           type="button"
@@ -429,7 +478,7 @@ export function TopBar({
           className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2 text-[12px] font-medium text-text-secondary transition-colors duration-100 hover:border-border-strong hover:bg-surface-overlay hover:text-text-primary"
         >
           <Search className="h-3.5 w-3.5 text-text-tertiary" strokeWidth={1.5} aria-hidden="true" />
-          <span className="hidden lg:inline">Tìm nhanh</span>
+          <span className="hidden xl:inline">Tìm nhanh</span>
           <kbd className="rounded-[4px] border border-border-hairline bg-surface-subtle px-1 py-0.2 font-mono text-[10px] text-text-tertiary">
             ⌘K
           </kbd>
@@ -647,7 +696,7 @@ export function TopBar({
           }`}
         >
           <BookMarked className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          <span className="hidden md:inline">Instant Demo</span>
+          <span className="hidden xl:inline">Instant Demo</span>
         </button>
 
         {/* Output Node Language Selector (Auto / Tiếng Việt / English) */}
@@ -716,7 +765,7 @@ export function TopBar({
             aria-hidden="true"
           />
           <KeyRound className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          <span className="hidden sm:inline">API Key</span>
+          <span className="hidden lg:inline">API Key</span>
         </button>
 
         <input

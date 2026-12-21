@@ -20,6 +20,9 @@ export {
   getLastActiveDocumentId,
   listDocuments,
   loadMostRecentWorkspace,
+  loadSourceReaderBundle,
+  resolveCrossSourceDocuments,
+  saveCrossAtlasDocument,
   saveDocumentBundle,
   saveGraph,
   saveImportedWorkspace,
@@ -28,4 +31,5 @@ export {
   updateDocumentUnits,
   type RestoredWorkspace,
   type SoftLimitEvaluation,
+  type SourceReaderBundle,
 } from "./atlas-repository";

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatCrossNodeCitations } from "@/lib/ai/cross-atlas";
 import { INSTANT_DEMO_DOCUMENT_ID } from "@/lib/demo/instant-demo";
 import {
   atlasDocumentSchema,
@@ -232,6 +233,7 @@ export function parseAtlasBackupJson(
     updatedAt: now,
   };
 
+  const isCrossWorkspace = backup.document.workspaceKind === "cross";
   const normalizedNodes: AtlasFlowNode[] = backup.graph.nodes.map((node) => ({
     ...node,
     data: {
@@ -240,7 +242,14 @@ export function parseAtlasBackupJson(
       collapsed: collapsedSet.has(node.id),
       anchors: node.data.anchors.map((anchor) => ({
         ...anchor,
-        documentId: targetDocumentId,
+        // Preserve per-source documentId/documentTitle for Cross-Atlas anchors;
+        // remap single-document anchors to the imported workspace ID as in v1.x.
+        documentId:
+          isCrossWorkspace &&
+          anchor.documentId &&
+          anchor.documentId !== originalDocumentId
+            ? anchor.documentId
+            : targetDocumentId,
       })),
     },
   }));
@@ -275,6 +284,11 @@ function formatMarkdownCitation(
   format: DocumentFormat,
   node: AtlasFlowNode,
 ): string {
+  const crossCitations = formatCrossNodeCitations(node);
+  if (crossCitations) {
+    return crossCitations;
+  }
+
   const unitIndices = Array.from(
     new Set(node.data.anchors.map((a) => a.unitIndex)),
   ).sort((a, b) => a - b);
@@ -374,6 +388,12 @@ export function exportAtlasToMarkdown(
     "---",
     `title: "${escapeYamlString(document.title)}"`,
     `format: "${document.format}"`,
+    ...(document.workspaceKind === "cross"
+      ? [`workspaceKind: "cross"`]
+      : []),
+    ...(document.sourceDocumentIds && document.sourceDocumentIds.length > 0
+      ? [`sourceDocumentCount: ${document.sourceDocumentIds.length}`]
+      : []),
     `nodes: ${graph.nodes.length}`,
     `exportedAt: "${exportedAt}"`,
     "---",

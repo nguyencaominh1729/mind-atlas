@@ -1,3 +1,4 @@
+import { formatCrossNodeCitations } from "@/lib/ai/cross-atlas";
 import { estimateNodeDimensions } from "@/lib/layout/elk-layout";
 import { computeVisibleGraph } from "@/lib/layout/subtree";
 import type {
@@ -105,6 +106,11 @@ function formatCanvasCitation(
   format: DocumentFormat,
   node: AtlasFlowNode,
 ): string {
+  const crossCitations = formatCrossNodeCitations(node);
+  if (crossCitations) {
+    return crossCitations;
+  }
+
   const unitIndices = Array.from(
     new Set(node.data.anchors.map((a) => a.unitIndex)),
   ).sort((a, b) => a - b);

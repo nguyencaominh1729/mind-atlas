@@ -8,6 +8,7 @@ import {
   Compass,
   Eraser,
   FileText,
+  GitCompareArrows,
   KeyRound,
   Loader2,
   Minus,
@@ -22,6 +23,10 @@ import { DocumentDropzone } from "@/components/reader/DocumentDropzone";
 import { PdfViewer } from "@/components/reader/PdfViewer";
 import { PptxSlideViewer } from "@/components/reader/PptxSlideViewer";
 import { SoftLimitRangePanel } from "@/components/reader/SoftLimitRangePanel";
+import {
+  formatShortDocumentLabel,
+  getCrossDocumentAccent,
+} from "@/lib/ai/cross-atlas";
 import { MIN_SOURCE_SELECTION_LENGTH } from "@/lib/graph/mutations";
 import { mergeLineRects, normalizeRect } from "@/lib/parsers/geometry";
 import { detectScannedUnits } from "@/lib/parsers/scan-detector";
@@ -118,6 +123,8 @@ export function SourceReaderPane() {
   const activeDocument = useAtlasStore((s) => s.activeDocument);
   const activeBlob = useAtlasStore((s) => s.activeBlob);
   const units = useAtlasStore((s) => s.units);
+  const crossSourceDocuments = useAtlasStore((s) => s.crossSourceDocuments);
+  const activeReaderDocumentId = useAtlasStore((s) => s.activeReaderDocumentId);
   const isDemoMode = useAtlasStore((s) => s.isDemoMode);
   const isHydrating = useAtlasStore((s) => s.isHydrating);
   const parseStatus = useAtlasStore((s) => s.parseState.status);
@@ -138,6 +145,7 @@ export function SourceReaderPane() {
   const dismissSoftLimitPrompt = useAtlasStore((s) => s.dismissSoftLimitPrompt);
   const setActiveUnitIndex = useAtlasStore((s) => s.setActiveUnitIndex);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
+  const switchReaderDocument = useAtlasStore((s) => s.switchReaderDocument);
   const clearActiveAnchor = useAtlasStore((s) => s.clearActiveAnchor);
   const focusNodeInCanvas = useAtlasStore((s) => s.focusNodeInCanvas);
   const createNodeFromSelection = useAtlasStore(
@@ -152,9 +160,39 @@ export function SourceReaderPane() {
     useState<ReaderSelectionPopoverState | null>(null);
   const readerBodyRef = useRef<HTMLDivElement | null>(null);
 
+  const isCrossWorkspace =
+    activeDocument?.workspaceKind === "cross" &&
+    crossSourceDocuments.length > 0;
+
+  const readerDocument = useMemo(() => {
+    if (!isCrossWorkspace) return activeDocument;
+    return (
+      crossSourceDocuments.find((doc) => doc.id === activeReaderDocumentId) ??
+      crossSourceDocuments[0] ??
+      activeDocument
+    );
+  }, [
+    isCrossWorkspace,
+    crossSourceDocuments,
+    activeReaderDocumentId,
+    activeDocument,
+  ]);
+
+  const visibleActiveAnchor = useMemo(() => {
+    if (!activeAnchor) return null;
+    if (!isCrossWorkspace || !readerDocument) return activeAnchor;
+    if (
+      activeAnchor.documentId &&
+      activeAnchor.documentId !== readerDocument.id
+    ) {
+      return null;
+    }
+    return activeAnchor;
+  }, [activeAnchor, isCrossWorkspace, readerDocument]);
+
   const evaluateReaderSelection = useCallback(() => {
     const container = readerBodyRef.current;
-    if (!container || !activeDocument || units.length === 0) {
+    if (!container || !readerDocument || units.length === 0) {
       setSelectionPopover(null);
       return;
     }
@@ -232,7 +270,7 @@ export function SourceReaderPane() {
     const fallbackRects = measureNormalizedRangeRects(range, resolved.stageEl);
 
     setSelectionPopover({
-      documentId: activeDocument.id,
+      documentId: readerDocument.id,
       unitIndex: resolved.unitIndex,
       selectedText: cleanedText,
       fallbackRects,
@@ -240,7 +278,7 @@ export function SourceReaderPane() {
       top,
       placement,
     });
-  }, [activeDocument, units.length]);
+  }, [readerDocument, units.length]);
 
   useEffect(() => {
     const container = readerBodyRef.current;
@@ -319,14 +357,19 @@ export function SourceReaderPane() {
     const results: Array<{ node: AtlasFlowNode; anchor?: SourceAnchor }> = [];
 
     for (const node of graph.nodes) {
-      const exactAnchor = node.data.anchors.find(
-        (anchor) => anchor.unitIndex === activeUnitIndex,
-      );
+      const exactAnchor = node.data.anchors.find((anchor) => {
+        if (anchor.unitIndex !== activeUnitIndex) return false;
+        if (isCrossWorkspace && readerDocument) {
+          return anchor.documentId === readerDocument.id;
+        }
+        return true;
+      });
       if (exactAnchor) {
         results.push({ node, anchor: exactAnchor });
         continue;
       }
       if (
+        !isCrossWorkspace &&
         node.data.kind !== "root" &&
         node.data.unitRange[0] === activeUnitIndex &&
         node.data.unitRange[1] === activeUnitIndex
@@ -336,15 +379,15 @@ export function SourceReaderPane() {
     }
 
     return results;
-  }, [graph, activeUnitIndex]);
+  }, [graph, activeUnitIndex, isCrossWorkspace, readerDocument]);
 
   const activeAnchorOwnerNodeId = useMemo(() => {
-    if (!activeAnchor || !graph) return null;
+    if (!visibleActiveAnchor || !graph) return null;
     const owner = graph.nodes.find((node) =>
-      node.data.anchors.some((anchor) => anchor.id === activeAnchor.id),
+      node.data.anchors.some((anchor) => anchor.id === visibleActiveAnchor.id),
     );
     return owner?.id ?? null;
-  }, [activeAnchor, graph]);
+  }, [visibleActiveAnchor, graph]);
 
   const handleFocusActiveAnchorNode = useCallback(() => {
     if (activeAnchorOwnerNodeId) {
@@ -353,26 +396,30 @@ export function SourceReaderPane() {
   }, [activeAnchorOwnerNodeId, focusNodeInCanvas]);
 
   const currentUnitLabel =
-    activeDocument?.format === "pptx"
+    readerDocument?.format === "pptx"
       ? `sl. ${String(activeUnitIndex).padStart(2, "0")}`
       : `p. ${activeUnitIndex}`;
 
   // v1.4 Scanned PDF detection (pure client-side, 0 API calls)
   const scanInfo = useMemo(() => {
-    if (activeDocument?.format !== "pdf" || units.length === 0) return null;
+    if (isCrossWorkspace) return null;
+    if (readerDocument?.format !== "pdf" || units.length === 0) return null;
     return detectScannedUnits(units);
-  }, [activeDocument?.format, units]);
+  }, [isCrossWorkspace, readerDocument?.format, units]);
 
   const scannedCount = scanInfo?.scannedIndices.length ?? 0;
   const isOcrRunning =
+    !isCrossWorkspace &&
     ocrState.status === "running" &&
     Boolean(activeDocument && ocrState.documentId === activeDocument.id);
   const isOcrError =
+    !isCrossWorkspace &&
     ocrState.status === "error" &&
     Boolean(activeDocument && ocrState.documentId === activeDocument.id) &&
     Boolean(ocrState.errorMessage);
   const showOcrBanner = Boolean(
-    activeDocument?.format === "pdf" &&
+    !isCrossWorkspace &&
+      activeDocument?.format === "pdf" &&
       activeBlob &&
       (scannedCount > 0 || isOcrRunning || isOcrError),
   );
@@ -393,7 +440,7 @@ export function SourceReaderPane() {
       {/* 36px Source Scrubber Header */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
         <div className="flex min-w-0 items-center gap-2">
-          {activeDocument?.format === "pptx" ? (
+          {readerDocument?.format === "pptx" ? (
             <Presentation
               className="h-3.5 w-3.5 shrink-0 text-accent-sage"
               strokeWidth={1.5}
@@ -407,16 +454,25 @@ export function SourceReaderPane() {
             />
           )}
           <span className="truncate font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-text-secondary">
-            {activeDocument ? activeDocument.format.toUpperCase() : "SOURCE READER"}
+            {readerDocument ? readerDocument.format.toUpperCase() : "SOURCE READER"}
           </span>
-          {isDemoMode ? (
+          {isCrossWorkspace ? (
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
+              <GitCompareArrows
+                className="h-2.5 w-2.5"
+                strokeWidth={1.6}
+                aria-hidden="true"
+              />
+              {crossSourceDocuments.length} nguồn
+            </span>
+          ) : isDemoMode ? (
             <span className="shrink-0 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
               Demo · 0 API
             </span>
           ) : null}
         </div>
 
-        {activeDocument && units.length > 0 ? (
+        {readerDocument && units.length > 0 ? (
           <div className="flex shrink-0 items-center gap-1.5">
             {/* Unit Scrubber */}
             <div className="flex shrink-0 items-center gap-1">
@@ -445,7 +501,7 @@ export function SourceReaderPane() {
               >
                 {units.map((u) => (
                   <option key={u.unitIndex} value={u.unitIndex}>
-                    {activeDocument.format === "pdf" ? "p." : "sl."} {u.unitIndex}
+                    {readerDocument.format === "pdf" ? "p." : "sl."} {u.unitIndex}
                   </option>
                 ))}
               </select>
@@ -522,6 +578,55 @@ export function SourceReaderPane() {
           </div>
         ) : null}
       </div>
+
+      {/* v2.0 Cross-Atlas Document Switcher Tabs */}
+      {isCrossWorkspace ? (
+        <div
+          data-testid="cross-reader-tabs"
+          role="tablist"
+          aria-label="Chuyển đổi tài liệu nguồn trong Cross-Atlas"
+          className="studio-scroll flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-hairline bg-surface-elevated px-2 py-1"
+        >
+          {crossSourceDocuments.map((doc, idx) => {
+            const accent = getCrossDocumentAccent(idx);
+            const isTabActive = readerDocument?.id === doc.id;
+            return (
+              <button
+                key={doc.id}
+                type="button"
+                role="tab"
+                data-testid="cross-reader-tab"
+                data-doc-id={doc.id}
+                data-doc-key={accent.docKey}
+                aria-selected={isTabActive}
+                title={`${accent.shortTag}: ${doc.title} (${doc.format.toUpperCase()} · ${doc.unitCount} ${doc.format === "pdf" ? "trang" : "slide"})`}
+                onClick={() => {
+                  if (!isTabActive) {
+                    void switchReaderDocument(doc.id);
+                  }
+                }}
+                className={`studio-tab inline-flex h-7 max-w-[210px] shrink-0 items-center gap-1.5 rounded-[5px] border px-2 text-[11.5px] font-medium transition-colors duration-100 ${
+                  isTabActive
+                    ? "border-border-default bg-surface-subtle text-text-primary"
+                    : "border-transparent bg-transparent text-text-secondary hover:border-border-hairline hover:bg-surface-overlay hover:text-text-primary"
+                }`}
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: accent.hex }}
+                  aria-hidden="true"
+                />
+                <span className="shrink-0 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-text-tertiary">
+                  {accent.shortTag}
+                </span>
+                <span className="truncate">
+                  {formatShortDocumentLabel(doc.title, 18)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {/* v1.4 Scanned PDF OCR Studio Banner (never triggers API calls automatically) */}
       {showOcrBanner ? (
@@ -695,8 +800,8 @@ export function SourceReaderPane() {
         className="relative min-h-0 flex-1 overflow-hidden"
       >
         {selectionPopover &&
-        activeDocument &&
-        selectionPopover.documentId === activeDocument.id ? (
+        readerDocument &&
+        selectionPopover.documentId === readerDocument.id ? (
           <div
             data-testid="reader-selection-toolbar"
             data-placement={selectionPopover.placement}
@@ -713,7 +818,7 @@ export function SourceReaderPane() {
             className="absolute z-30 flex items-center gap-1.5 rounded-[8px] border border-border-accent bg-surface-overlay px-2 py-1 shadow-[0_12px_28px_rgba(0,0,0,0.55)]"
           >
             <span className="font-mono text-[10px] font-medium tabular-nums text-text-tertiary">
-              {activeDocument.format === "pptx"
+              {readerDocument.format === "pptx"
                 ? `sl. ${String(selectionPopover.unitIndex).padStart(2, "0")}`
                 : `p. ${selectionPopover.unitIndex}`}
             </span>
@@ -746,16 +851,16 @@ export function SourceReaderPane() {
               Đang khôi phục thư viện cục bộ từ IndexedDB…
             </span>
           </div>
-        ) : activeDocument && units.length > 0 ? (
-          activeDocument.format === "pdf" && activeBlob ? (
+        ) : readerDocument && units.length > 0 ? (
+          readerDocument.format === "pdf" && activeBlob ? (
             <PdfViewer
-              key={activeDocument.id}
+              key={readerDocument.id}
               blob={activeBlob}
               units={units}
               zoom={zoom}
               activeUnitIndex={activeUnitIndex}
               scrollRequestNonce={navigationNonce}
-              activeAnchor={activeAnchor}
+              activeAnchor={visibleActiveAnchor}
               anchorPulseNonce={anchorPulseNonce}
               onVisibleUnitChange={handleVisibleUnitChange}
               onFocusActiveAnchorNode={
@@ -764,14 +869,14 @@ export function SourceReaderPane() {
             />
           ) : (
             <PptxSlideViewer
-              key={activeDocument.id}
+              key={readerDocument.id}
               blob={activeBlob}
               units={units}
-              unitKind={activeDocument.format === "pdf" ? "pdf-page" : "pptx-slide"}
+              unitKind={readerDocument.format === "pdf" ? "pdf-page" : "pptx-slide"}
               zoom={zoom}
               activeUnitIndex={activeUnitIndex}
               scrollRequestNonce={navigationNonce}
-              activeAnchor={activeAnchor}
+              activeAnchor={visibleActiveAnchor}
               anchorPulseNonce={anchorPulseNonce}
               onVisibleUnitChange={handleVisibleUnitChange}
               onFocusActiveAnchorNode={
