@@ -18,6 +18,7 @@ export function ByokSettingsModal() {
   const byokModalOpen = useAtlasStore((s) => s.byokModalOpen);
   const hasByokKey = useAtlasStore((s) => s.hasByokKey);
   const maskedByokKey = useAtlasStore((s) => s.maskedByokKey);
+  const freeTrialQuota = useAtlasStore((s) => s.freeTrialQuota);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
   const saveByokKey = useAtlasStore((s) => s.saveByokKey);
   const removeByokKey = useAtlasStore((s) => s.removeByokKey);
@@ -183,19 +184,20 @@ export function ByokSettingsModal() {
             )}
             <div className="min-w-0">
               <div className="text-[12.5px] font-medium text-text-primary">
-                {hasByokKey ? "Đã lưu khóa BYOK cục bộ" : "Chưa nhập API Key"}
+                {hasByokKey
+                  ? "Đã lưu khóa BYOK cục bộ"
+                  : freeTrialQuota?.freeTrialEnabled
+                    ? "Đang dùng chế độ Dùng thử miễn phí"
+                    : "Chưa nhập API Key"}
               </div>
               <div className="font-mono text-[11px] tabular-nums text-text-tertiary">
                 {hasByokKey && maskedByokKey
-                  ? `Khóa hiện tại: ${maskedByokKey}`
-                  : "Instant Demo vẫn hoạt động với 0 lệnh gọi API"}
+                  ? `Khóa hiện tại: ${maskedByokKey} · Không giới hạn lượt & trang`
+                  : freeTrialQuota?.freeTrialEnabled
+                    ? `Còn ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} lượt tạo · ${freeTrialQuota.remainingExpand}/${freeTrialQuota.limitExpand} đào sâu · Tối đa ${freeTrialQuota.maxFreeUnits} trang/lượt`
+                    : "Instant Demo vẫn hoạt động với 0 lệnh gọi API"}
               </div>
             </div>
-            {validationError ? (
-              <p role="alert" className="mt-1.5 text-[11.5px] text-status-danger">
-                {validationError}
-              </p>
-            ) : null}
           </div>
 
           {hasByokKey ? (
@@ -209,6 +211,13 @@ export function ByokSettingsModal() {
             </button>
           ) : null}
         </div>
+
+        {!hasByokKey && freeTrialQuota?.freeTrialEnabled ? (
+          <div className="rounded-[6px] border border-border-accent bg-accent-amber-soft px-3 py-2 text-[12px] leading-[1.5] text-text-secondary">
+            Nhập Gemini API Key cá nhân (<strong className="font-medium text-text-primary">BYOK</strong>) để bỏ giới hạn lượt/ngày và phân tích đầy đủ tới{" "}
+            <span className="font-mono text-[11px] text-accent-amber">100 trang PDF / 80 slide PPTX</span>.
+          </div>
+        ) : null}
 
         {/* Input Form */}
         <form onSubmit={handleSubmit} className="space-y-3">
@@ -303,11 +312,6 @@ export function ByokSettingsModal() {
                 Lưu API Key
               </button>
             </div>
-            {validationError ? (
-              <p role="alert" className="mt-1.5 text-[11.5px] text-status-danger">
-                {validationError}
-              </p>
-            ) : null}
           </div>
         </form>
       </div>

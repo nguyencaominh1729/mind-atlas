@@ -9,10 +9,12 @@ import {
   sanitizeAnalyzeError,
 } from "@/lib/ai/ndjson-stream";
 import { buildAnalyzePrompts } from "@/lib/ai/prompts";
+import { consumeFreeTrialQuota, extractClientIp } from "@/lib/ai/rate-limit";
 import {
   analyzeRequestSchema,
   atlasSynthesisBatchSchema,
   resolveAuthorizedGeminiModelId,
+  type AnalyzeRequest,
 } from "@/lib/ai/schemas";
 
 // Next.js 16 `cacheComponents: true` enforces the default Node.js runtime for
@@ -89,9 +91,56 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 4) Stream flat structured output over NDJSON via ai@7 + @ai-sdk/google@4
+  // 4) Public Free Trial IP rate limiting & silent unit cap (bypassed completely for BYOK)
+  let effectivePayload: AnalyzeRequest = parsed.data;
+  let trialQuotaRemaining: number | null = null;
+
+  if (!auth.isByok) {
+    const clientIp = extractClientIp(request);
+    const quota = await consumeFreeTrialQuota(clientIp, effectivePayload.mode);
+
+    if (!quota.allowed) {
+      const actionLabel =
+        effectivePayload.mode === "expand" ? "đào sâu nhánh" : "tạo Atlas";
+      return new Response(
+        JSON.stringify({
+          type: "error",
+          code: "FREE_QUOTA_EXCEEDED",
+          status: 429,
+          resetAt: quota.resetAt,
+          message: `Bạn đã dùng hết ${quota.limit} lượt ${actionLabel} miễn phí hôm nay (tự làm mới sau 00:00 UTC). Hãy nhập Gemini API Key (BYOK) để tiếp tục không giới hạn số lượt và số trang.`,
+        }),
+        {
+          status: 429,
+          headers: {
+            ...ERROR_JSON_HEADERS,
+            "X-MindAtlas-Quota-Remaining": "0",
+          },
+        },
+      );
+    }
+
+    trialQuotaRemaining = quota.remaining;
+
+    if (effectivePayload.units.length > quota.maxFreeUnits) {
+      const trimmedUnits = effectivePayload.units.slice(0, quota.maxFreeUnits);
+      const minKeptUnit = trimmedUnits[0]?.unitIndex ?? 1;
+      const maxKeptUnit =
+        trimmedUnits[trimmedUnits.length - 1]?.unitIndex ?? quota.maxFreeUnits;
+      effectivePayload = {
+        ...effectivePayload,
+        units: trimmedUnits,
+        unitRange: [minKeptUnit, maxKeptUnit],
+        outline: effectivePayload.outline.filter(
+          (item) => item.unitIndex <= maxKeptUnit,
+        ),
+      };
+    }
+  }
+
+  // 5) Stream flat structured output over NDJSON via ai@7 + @ai-sdk/google@4
   try {
-    const { system, prompt } = buildAnalyzePrompts(parsed.data);
+    const { system, prompt } = buildAnalyzePrompts(effectivePayload);
     const modelId = resolveAuthorizedGeminiModelId({
       isByok: auth.isByok,
       headerModel: request.headers.get("x-gemini-model"),
@@ -136,9 +185,17 @@ export async function POST(request: Request): Promise<Response> {
       },
     );
 
+    const responseHeaders: Record<string, string> = {
+      ...NDJSON_HEADERS,
+    };
+    if (trialQuotaRemaining !== null) {
+      responseHeaders["X-MindAtlas-Quota-Remaining"] =
+        String(trialQuotaRemaining);
+    }
+
     return new Response(ndjsonStream, {
       status: 200,
-      headers: NDJSON_HEADERS,
+      headers: responseHeaders,
     });
   } catch (error) {
     const sanitized = sanitizeAnalyzeError(error, {

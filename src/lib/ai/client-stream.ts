@@ -11,12 +11,19 @@ import {
 export class AtlasSynthesisError extends Error {
   readonly code: AnalyzeErrorCode;
   readonly status?: number;
+  readonly resetAt?: string;
 
-  constructor(code: AnalyzeErrorCode, message: string, status?: number) {
+  constructor(
+    code: AnalyzeErrorCode,
+    message: string,
+    status?: number,
+    resetAt?: string,
+  ) {
     super(message);
     this.name = "AtlasSynthesisError";
     this.code = code;
     this.status = status;
+    this.resetAt = resetAt;
   }
 }
 
@@ -130,6 +137,7 @@ export interface StreamAtlasAnalysisParams {
 export interface StreamAtlasAnalysisResult {
   batch: AtlasSynthesisBatch;
   elapsedMs: number;
+  quotaRemaining?: number;
 }
 
 /**
@@ -173,6 +181,7 @@ export async function streamAtlasAnalysis(
                 ? "INVALID_REQUEST"
                 : "MODEL_ERROR";
     let errorMessage = `Máy chủ trả về lỗi HTTP ${response.status}.`;
+    let resetAt: string | undefined;
 
     try {
       const json: unknown = await response.json();
@@ -181,12 +190,16 @@ export async function streamAtlasAnalysis(
         if (typeof rec.message === "string" && rec.message.trim().length > 0) {
           errorMessage = rec.message;
         }
+        if (typeof rec.resetAt === "string" && rec.resetAt.trim().length > 0) {
+          resetAt = rec.resetAt.trim();
+        }
         if (typeof rec.code === "string") {
           const parsedErr = ndjsonEventSchema.safeParse({
             type: "error",
             code: rec.code,
             message: errorMessage,
             status: response.status,
+            ...(resetAt ? { resetAt } : {}),
           });
           if (parsedErr.success && parsedErr.data.type === "error") {
             errorCode = parsedErr.data.code;
@@ -197,7 +210,16 @@ export async function streamAtlasAnalysis(
       // Non-JSON error body; keep fallback status message
     }
 
-    throw new AtlasSynthesisError(errorCode, errorMessage, response.status);
+    throw new AtlasSynthesisError(errorCode, errorMessage, response.status, resetAt);
+  }
+
+  const remainingHeader = response.headers.get("X-MindAtlas-Quota-Remaining");
+  let quotaRemaining: number | undefined;
+  if (remainingHeader !== null) {
+    const parsedRemaining = Number.parseInt(remainingHeader.trim(), 10);
+    if (Number.isFinite(parsedRemaining) && parsedRemaining >= 0) {
+      quotaRemaining = parsedRemaining;
+    }
   }
 
   if (!response.body) {
@@ -244,5 +266,6 @@ export async function streamAtlasAnalysis(
   return {
     batch: doneEv.data,
     elapsedMs: doneEv.elapsedMs,
+    ...(quotaRemaining !== undefined ? { quotaRemaining } : {}),
   };
 }

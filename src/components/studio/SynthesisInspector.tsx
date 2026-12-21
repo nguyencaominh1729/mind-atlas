@@ -195,6 +195,7 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
   const selectedNodeId = useAtlasStore((s) => s.selectedNodeId);
   const atlasLanguage = useAtlasStore((s) => s.atlasLanguage);
   const hasByokKey = useAtlasStore((s) => s.hasByokKey);
+  const freeTrialQuota = useAtlasStore((s) => s.freeTrialQuota);
 
   const generateAtlas = useAtlasStore((s) => s.generateAtlas);
   const expandNode = useAtlasStore((s) => s.expandNode);
@@ -495,7 +496,9 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                     className="inline-flex items-center gap-1 font-mono text-[10.5px] text-accent-amber underline-offset-4 hover:underline"
                   >
                     <KeyRound className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-                    Chưa nhập BYOK key
+                    {freeTrialQuota?.freeTrialEnabled
+                      ? `Dùng thử: ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} · Nhập BYOK`
+                      : "Chưa nhập BYOK key"}
                   </button>
                 ) : null}
               </div>
@@ -540,28 +543,44 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
           {synthesisState.status === "error" && synthesisState.errorMessage ? (
             <div
               role="alert"
-              className="mx-4 mt-3 shrink-0 rounded-[8px] border border-status-danger/60 bg-surface-overlay p-3.5"
+              className={`mx-4 mt-3 shrink-0 rounded-[8px] border bg-surface-overlay p-3.5 ${
+                synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                  ? "border-border-accent"
+                  : "border-status-danger/60"
+              }`}
             >
               <div className="flex items-start gap-2.5">
                 <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-status-danger"
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                      ? "text-accent-amber"
+                      : "text-status-danger"
+                  }`}
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-status-danger">
+                    <span
+                      className={`font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] ${
+                        synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                          ? "text-accent-amber"
+                          : "text-status-danger"
+                      }`}
+                    >
                       {synthesisState.errorCode === "MISSING_API_KEY"
                         ? "Yêu cầu Gemini API Key (BYOK)"
                         : synthesisState.errorCode === "INVALID_API_KEY"
                           ? "API Key không hợp lệ (401/403)"
-                          : synthesisState.errorCode === "MODEL_NOT_FOUND"
-                            ? "Không tìm thấy mô hình Gemini (404)"
-                            : synthesisState.errorCode === "RATE_LIMITED"
-                              ? "Quá giới hạn tần suất (429)"
-                              : synthesisState.errorCode === "INVALID_REQUEST"
-                                ? "Yêu cầu / Schema không hợp lệ (400)"
-                                : "Lỗi tổng hợp AI"}
+                          : synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                            ? "Đã hết lượt dùng thử hôm nay (429)"
+                            : synthesisState.errorCode === "MODEL_NOT_FOUND"
+                              ? "Không tìm thấy mô hình Gemini (404)"
+                              : synthesisState.errorCode === "RATE_LIMITED"
+                                ? "Quá giới hạn tần suất (429)"
+                                : synthesisState.errorCode === "INVALID_REQUEST"
+                                  ? "Yêu cầu / Schema không hợp lệ (400)"
+                                  : "Lỗi tổng hợp AI"}
                     </span>
                     <button
                       type="button"
@@ -577,14 +596,17 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                   </p>
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     {synthesisState.errorCode === "MISSING_API_KEY" ||
-                    synthesisState.errorCode === "INVALID_API_KEY" ? (
+                    synthesisState.errorCode === "INVALID_API_KEY" ||
+                    synthesisState.errorCode === "FREE_QUOTA_EXCEEDED" ? (
                       <button
                         type="button"
                         onClick={() => setByokModalOpen(true)}
                         className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-accent-amber px-2.5 text-[12px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
                       >
                         <KeyRound className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                        Mở cài đặt API Key (BYOK)
+                        {synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                          ? "Nhập API Key (BYOK)"
+                          : "Mở cài đặt API Key (BYOK)"}
                       </button>
                     ) : null}
                     <button

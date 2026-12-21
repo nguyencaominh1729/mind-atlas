@@ -260,11 +260,23 @@ export const analyzeErrorCodeSchema = z.enum([
   "INVALID_API_KEY",
   "MODEL_NOT_FOUND",
   "RATE_LIMITED",
+  "FREE_QUOTA_EXCEEDED",
   "ABORTED",
   "INVALID_REQUEST",
   "MODEL_ERROR",
 ]);
 export type AnalyzeErrorCode = z.infer<typeof analyzeErrorCodeSchema>;
+
+export const freeTrialQuotaSchema = z.object({
+  freeTrialEnabled: z.boolean(),
+  remainingGenerate: z.number().int().min(0),
+  limitGenerate: z.number().int().min(0),
+  remainingExpand: z.number().int().min(0),
+  limitExpand: z.number().int().min(0),
+  maxFreeUnits: z.number().int().min(1),
+  resetAt: z.string().min(1),
+});
+export type FreeTrialQuota = z.infer<typeof freeTrialQuotaSchema>;
 
 export const ndjsonPartialEventSchema = z.object({
   type: z.literal("partial"),
@@ -286,6 +298,7 @@ export const ndjsonErrorEventSchema = z.object({
   code: analyzeErrorCodeSchema,
   message: z.string().min(1),
   status: z.number().int().min(400).max(599).optional(),
+  resetAt: z.string().optional(),
 });
 export type NdjsonErrorEvent = z.infer<typeof ndjsonErrorEventSchema>;
 

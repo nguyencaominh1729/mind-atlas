@@ -1,7 +1,7 @@
 "use client";
 
 import { MotionConfig } from "framer-motion";
-import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Info, KeyRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { ByokSettingsModal } from "@/components/studio/ByokSettingsModal";
@@ -159,7 +159,29 @@ export default function MindAtlasStudio() {
                   aria-hidden="true"
                 />
               )}
-              <span className="flex-1 text-text-secondary">{notice.message}</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <span className="text-text-secondary">{notice.message}</span>
+                {notice.action?.type === "open-byok" ? (
+                  <div>
+                    <button
+                      type="button"
+                      data-testid="notice-open-byok-btn"
+                      onClick={() => {
+                        clearNotice();
+                        setByokModalOpen(true);
+                      }}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-accent-amber px-2.5 text-[11.5px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
+                    >
+                      <KeyRound
+                        className="h-3.5 w-3.5"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                      {notice.action.label}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
               <button
                 type="button"
                 onClick={clearNotice}

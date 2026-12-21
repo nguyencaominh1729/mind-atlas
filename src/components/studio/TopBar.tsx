@@ -42,6 +42,7 @@ export function TopBar({
   const parseState = useAtlasStore((s) => s.parseState);
   const atlasLanguage = useAtlasStore((s) => s.atlasLanguage);
   const hasByokKey = useAtlasStore((s) => s.hasByokKey);
+  const freeTrialQuota = useAtlasStore((s) => s.freeTrialQuota);
 
   const ingestFile = useAtlasStore((s) => s.ingestFile);
   const loadInstantDemo = useAtlasStore((s) => s.loadInstantDemo);
@@ -169,7 +170,7 @@ export function TopBar({
             data-testid="topbar-version-badge"
             className="hidden rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber sm:inline-block"
           >
-            V1.0
+            V1.1
           </span>
         </div>
 
@@ -565,6 +566,35 @@ export function TopBar({
             <option value="en">English</option>
           </select>
         </div>
+
+        {/* Public Free Trial Quota Badge (shown when no BYOK key and server trial enabled) */}
+        {!hasByokKey && freeTrialQuota?.freeTrialEnabled ? (
+          <button
+            type="button"
+            data-testid="topbar-free-trial-badge"
+            onClick={() => setByokModalOpen(true)}
+            title={`Dùng thử miễn phí: ${freeTrialQuota.limitGenerate} lượt tạo / ${freeTrialQuota.limitExpand} lượt đào sâu mỗi ngày, tối đa ${freeTrialQuota.maxFreeUnits} trang/lượt (hiện còn ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} tạo · ${freeTrialQuota.remainingExpand}/${freeTrialQuota.limitExpand} đào sâu). Bấm để nhập API Key (BYOK) không giới hạn.`}
+            aria-label={`Chế độ dùng thử: còn ${freeTrialQuota.remainingGenerate} trên ${freeTrialQuota.limitGenerate} lượt tạo Atlas hôm nay. Bấm để nhập API Key BYOK.`}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-[6px] border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors duration-100 ${
+              freeTrialQuota.remainingGenerate > 0
+                ? "border-border-accent bg-accent-amber-soft text-accent-amber hover:border-accent-amber hover:bg-surface-overlay"
+                : "border-accent-terracotta/60 bg-surface-elevated text-accent-terracotta hover:border-accent-terracotta hover:bg-surface-overlay"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                freeTrialQuota.remainingGenerate > 0
+                  ? "bg-accent-amber"
+                  : "bg-accent-terracotta"
+              }`}
+              aria-hidden="true"
+            />
+            <span className="hidden sm:inline">Dùng thử:</span>
+            <span>
+              {freeTrialQuota.remainingGenerate}/{freeTrialQuota.limitGenerate}
+            </span>
+          </button>
+        ) : null}
 
         {/* BYOK API Key Settings Trigger */}
         <button

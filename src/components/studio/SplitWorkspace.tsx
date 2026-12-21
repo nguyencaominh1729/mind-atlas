@@ -239,26 +239,45 @@ function AtlasWorkbenchPane() {
       synthesisState.errorMessage ? (
         <div
           role="alert"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-danger/50 bg-surface-overlay px-3 py-2 text-[12px]"
+          className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-surface-overlay px-3 py-2 text-[12px] ${
+            synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+              ? "border-border-accent"
+              : "border-status-danger/50"
+          }`}
         >
-          <div className="flex min-w-0 items-center gap-2 text-text-secondary">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-text-secondary">
             <AlertTriangle
-              className="h-3.5 w-3.5 shrink-0 text-status-danger"
+              className={`h-3.5 w-3.5 shrink-0 ${
+                synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                  ? "text-accent-amber"
+                  : "text-status-danger"
+              }`}
               strokeWidth={1.5}
               aria-hidden="true"
             />
-            <span className="truncate">{synthesisState.errorMessage}</span>
+            <span
+              className={
+                synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                  ? "leading-[1.45]"
+                  : "truncate"
+              }
+            >
+              {synthesisState.errorMessage}
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {synthesisState.errorCode === "MISSING_API_KEY" ||
-            synthesisState.errorCode === "INVALID_API_KEY" ? (
+            synthesisState.errorCode === "INVALID_API_KEY" ||
+            synthesisState.errorCode === "FREE_QUOTA_EXCEEDED" ? (
               <button
                 type="button"
                 onClick={() => setByokModalOpen(true)}
                 className="inline-flex h-6 items-center gap-1 rounded-[4px] bg-accent-amber px-2 text-[11px] font-medium text-text-on-accent hover:bg-accent-amber-hover"
               >
                 <KeyRound className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-                API Key
+                {synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
+                  ? "Nhập API Key (BYOK)"
+                  : "API Key"}
               </button>
             ) : null}
             <button

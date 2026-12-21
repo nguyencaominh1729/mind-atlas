@@ -18,9 +18,11 @@ import { buildAtlasGraphFromSynthesis } from "@/lib/ai/graph-mapper";
 import { mergeExpandedSubgraph } from "@/lib/ai/graph-merge";
 import {
   analyzeRequestSchema,
+  freeTrialQuotaSchema,
   type AnalyzeErrorCode,
   type AnalyzeMode,
   type AtlasLanguage,
+  type FreeTrialQuota,
 } from "@/lib/ai/schemas";
 import {
   computeContentHash,
@@ -110,6 +112,7 @@ export interface SynthesisState {
   chunkCount: number;
   errorCode?: AnalyzeErrorCode;
   errorMessage?: string;
+  errorResetAt?: string;
   abortController: AbortController | null;
 }
 
@@ -124,10 +127,16 @@ export interface SoftLimitPrompt {
   defaultRange: [number, number];
 }
 
+export interface StudioNoticeAction {
+  label: string;
+  type: "open-byok";
+}
+
 export interface StudioNotice {
   id: number;
   kind: "info" | "success" | "warning" | "error";
   message: string;
+  action?: StudioNoticeAction;
 }
 
 export interface IngestFileOptions {
@@ -192,6 +201,8 @@ interface AtlasStoreState {
   atlasLanguage: AtlasLanguage;
   hasByokKey: boolean;
   maskedByokKey: string | null;
+  freeTrialQuota: FreeTrialQuota | null;
+  isLoadingQuota: boolean;
   byokModalOpen: boolean;
   commandPaletteOpen: boolean;
   notice: StudioNotice | null;
@@ -224,6 +235,7 @@ interface AtlasStoreState {
   setCommandPaletteOpen: (open: boolean) => void;
   saveByokKey: (apiKey: string) => void;
   removeByokKey: () => void;
+  fetchFreeTrialQuota: () => Promise<void>;
   generateAtlas: (options?: GenerateAtlasOptions) => Promise<void>;
   expandNode: (focusNodeId: string) => Promise<void>;
   exportWorkspaceJson: () => boolean;
@@ -393,8 +405,23 @@ function mergePreservedNodePositions(
 function nextNotice(
   kind: StudioNotice["kind"],
   message: string,
+  action?: StudioNoticeAction,
 ): StudioNotice {
-  return { id: noticeCounter++, kind, message };
+  return action
+    ? { id: noticeCounter++, kind, message, action }
+    : { id: noticeCounter++, kind, message };
+}
+
+function patchQuotaRemaining(
+  quota: FreeTrialQuota | null,
+  mode: AnalyzeMode,
+  remaining: number | undefined,
+): FreeTrialQuota | null {
+  if (!quota || remaining === undefined) return quota;
+  const clamped = Math.max(0, remaining);
+  return mode === "expand"
+    ? { ...quota, remainingExpand: Math.min(quota.limitExpand, clamped) }
+    : { ...quota, remainingGenerate: Math.min(quota.limitGenerate, clamped) };
 }
 
 function isAbortError(err: unknown): boolean {
@@ -468,6 +495,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   atlasLanguage: "auto",
   hasByokKey: false,
   maskedByokKey: null,
+  freeTrialQuota: null,
+  isLoadingQuota: false,
   byokModalOpen: false,
   commandPaletteOpen: false,
   notice: null,
@@ -482,6 +511,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       hasByokKey: Boolean(storedKey),
       maskedByokKey: maskApiKey(storedKey),
     });
+
+    if (!storedKey) {
+      void get().fetchFreeTrialQuota();
+    }
 
     try {
       const lastId = getLastActiveDocumentId();
@@ -1395,7 +1428,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       synthesisState:
         state.synthesisState.status === "error" &&
         (state.synthesisState.errorCode === "MISSING_API_KEY" ||
-          state.synthesisState.errorCode === "INVALID_API_KEY")
+          state.synthesisState.errorCode === "INVALID_API_KEY" ||
+          state.synthesisState.errorCode === "FREE_QUOTA_EXCEEDED")
           ? buildIdleSynthesisState(state.graph)
           : state.synthesisState,
       notice: nextNotice(
@@ -1415,6 +1449,31 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         "Đã xóa Gemini API Key khỏi localStorage trình duyệt.",
       ),
     });
+    void get().fetchFreeTrialQuota();
+  },
+
+  fetchFreeTrialQuota: async () => {
+    if (typeof window === "undefined") return;
+    set({ isLoadingQuota: true });
+    try {
+      const response = await fetch("/api/quota", {
+        method: "GET",
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        set({ isLoadingQuota: false });
+        return;
+      }
+      const json: unknown = await response.json();
+      const parsed = freeTrialQuotaSchema.safeParse(json);
+      if (parsed.success) {
+        set({ freeTrialQuota: parsed.data, isLoadingQuota: false });
+      } else {
+        set({ isLoadingQuota: false });
+      }
+    } catch {
+      set({ isLoadingQuota: false });
+    }
   },
 
   generateAtlas: async (options?: GenerateAtlasOptions) => {
@@ -1440,6 +1499,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     get().synthesisState.abortController?.abort();
 
     const mode: AnalyzeMode = options?.mode ?? "initial";
+    const apiKey = getStoredGeminiApiKey();
+    const isFreeTrialRun = !apiKey;
     const abortController = new AbortController();
     const startedAt = Date.now();
     const nextVersion = (previousGraph?.version ?? 0) + 1;
@@ -1532,7 +1593,6 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         },
       });
 
-      const apiKey = getStoredGeminiApiKey();
       const layoutScheduler = createDebouncedLayoutScheduler(
         LAYOUT_STREAM_DEBOUNCE_MS,
       );
@@ -1690,6 +1750,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         layoutNonce: state.layoutNonce + 1,
         selectedNodeId: finalGraph.nodes[0]?.id ?? null,
         expandingNodeId: null,
+        freeTrialQuota: isFreeTrialRun
+          ? patchQuotaRemaining(state.freeTrialQuota, mode, result.quotaRemaining)
+          : state.freeTrialQuota,
         synthesisState: {
           status: "complete",
           mode,
@@ -1708,6 +1771,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           }`,
         ),
       }));
+
+      if (isFreeTrialRun) {
+        void get().fetchFreeTrialQuota();
+      }
     } catch (error) {
       const currentController = get().synthesisState.abortController;
       if (currentController && currentController !== abortController) {
@@ -1733,6 +1800,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           },
           notice: nextNotice("warning", "Đã dừng luồng tổng hợp Knowledge Atlas."),
         });
+        if (isFreeTrialRun) {
+          void get().fetchFreeTrialQuota();
+        }
         return;
       }
 
@@ -1742,12 +1812,18 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         error instanceof Error
           ? error.message
           : "Không thể kết nối đường ống tổng hợp AI.";
+      const errorResetAt =
+        error instanceof AtlasSynthesisError ? error.resetAt : undefined;
+      const isFreeQuotaExceeded = errorCode === "FREE_QUOTA_EXCEEDED";
 
       const restoredGraph = receivedAnyPartial ? get().graph : previousGraph;
-      set({
+      set((state) => ({
         graph: restoredGraph,
         ...deriveSubtreeMeta(restoredGraph),
         expandingNodeId: null,
+        freeTrialQuota: isFreeQuotaExceeded
+          ? patchQuotaRemaining(state.freeTrialQuota, mode, 0)
+          : state.freeTrialQuota,
         synthesisState: {
           status: "error",
           mode,
@@ -1759,10 +1835,20 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           chunkCount,
           errorCode,
           errorMessage,
+          errorResetAt,
           abortController: null,
         },
-        notice: nextNotice("error", errorMessage),
-      });
+        notice: isFreeQuotaExceeded
+          ? nextNotice("warning", errorMessage, {
+              label: "Nhập API Key (BYOK)",
+              type: "open-byok",
+            })
+          : nextNotice("error", errorMessage),
+      }));
+
+      if (isFreeTrialRun) {
+        void get().fetchFreeTrialQuota();
+      }
     }
   },
 
@@ -1793,6 +1879,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     // Cancel any existing stream cleanly before starting drilldown
     get().synthesisState.abortController?.abort();
 
+    const apiKey = getStoredGeminiApiKey();
+    const isFreeTrialRun = !apiKey;
     const abortController = new AbortController();
     const startedAt = Date.now();
     const minUnitIdx = units[0]?.unitIndex ?? 1;
@@ -1889,7 +1977,6 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         },
       });
 
-      const apiKey = getStoredGeminiApiKey();
       const layoutScheduler = createDebouncedLayoutScheduler(
         LAYOUT_STREAM_DEBOUNCE_MS,
       );
@@ -2041,6 +2128,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ...deriveSubtreeMeta(finalGraph),
         expandingNodeId: null,
         selectedNodeId: mergedFinal.addedNodeIds[0] ?? focusNodeId,
+        freeTrialQuota: isFreeTrialRun
+          ? patchQuotaRemaining(state.freeTrialQuota, "expand", result.quotaRemaining)
+          : state.freeTrialQuota,
         canvasCommand: {
           type: "fit-nodes",
           nodeIds: focusClusterIds,
@@ -2062,6 +2152,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           `Đã đào sâu thêm ${mergedFinal.addedNodeIds.length} nút tri thức dưới "${focusNode.data.title}".`,
         ),
       }));
+
+      if (isFreeTrialRun) {
+        void get().fetchFreeTrialQuota();
+      }
     } catch (error) {
       const currentController = get().synthesisState.abortController;
       if (currentController && currentController !== abortController) {
@@ -2090,6 +2184,9 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             "Đã dừng đào sâu nhánh — toàn bộ bản đồ hiện tại được giữ nguyên.",
           ),
         });
+        if (isFreeTrialRun) {
+          void get().fetchFreeTrialQuota();
+        }
         return;
       }
 
@@ -2099,12 +2196,18 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         error instanceof Error
           ? error.message
           : "Không thể kết nối đường ống đào sâu AI.";
+      const errorResetAt =
+        error instanceof AtlasSynthesisError ? error.resetAt : undefined;
+      const isFreeQuotaExceeded = errorCode === "FREE_QUOTA_EXCEEDED";
 
       // Non-destructive rollback: NEVER lose or corrupt existing graph (including Instant Demo)
-      set({
+      set((state) => ({
         graph: baseGraph,
         ...deriveSubtreeMeta(baseGraph),
         expandingNodeId: null,
+        freeTrialQuota: isFreeQuotaExceeded
+          ? patchQuotaRemaining(state.freeTrialQuota, "expand", 0)
+          : state.freeTrialQuota,
         synthesisState: {
           status: "error",
           mode: "expand",
@@ -2116,10 +2219,20 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           chunkCount,
           errorCode,
           errorMessage,
+          errorResetAt,
           abortController: null,
         },
-        notice: nextNotice("error", errorMessage),
-      });
+        notice: isFreeQuotaExceeded
+          ? nextNotice("warning", errorMessage, {
+              label: "Nhập API Key (BYOK)",
+              type: "open-byok",
+            })
+          : nextNotice("error", errorMessage),
+      }));
+
+      if (isFreeTrialRun) {
+        void get().fetchFreeTrialQuota();
+      }
     }
   },
 
