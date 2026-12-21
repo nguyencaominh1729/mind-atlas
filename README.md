@@ -179,14 +179,6 @@ npm run build
 
 ---
 
-## Lộ trình phát triển (Roadmap)
-
-- [x] **v1.0:** Đọc PDF/PPTX + định vị tọa độ `0..1`, tổng hợp AI streaming, Infinite Canvas (ELK + Semantic Zoom 3 tầng), Deep Drilldown, Collapse Subtree, Command Palette `⌘K`, Export/Import `.mindatlas.json` & Markdown.
-- [x] **v1.1:** Chế độ Public Free Trial (Server Key + giới hạn lượt theo IP qua Upstash Redis REST API + `/api/quota`).
-- [x] **v1.2:** Chỉnh sửa trực tiếp nút/cạnh trên Canvas, lịch sử Undo/Redo 50 bước và bôi đen văn bản trên Source Reader tạo nút thủ công.
-- [ ] **v1.3:** Xuất sơ đồ đa định dạng — Vector `.svg`, ảnh Retina `.png`, **Obsidian JSON Canvas (`.canvas`)** và thẻ ôn tập **Anki CSV**.
-- [ ] **v1.4:** Hỗ trợ **OCR cho PDF scan** (trang ảnh không có lớp text) bằng Gemini Vision.
-- [ ] **v2.0:** **Multi-Document Cross-Atlas** — liên kết, đối chiếu điểm bổ trợ (`supports`) và mâu thuẫn (`contrasts`) xuyên nhiều tài liệu trong cùng một không gian tri thức.
 
 ---
 
