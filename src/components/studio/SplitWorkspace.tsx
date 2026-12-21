@@ -2,6 +2,8 @@
 
 import {
   AlertTriangle,
+  ArrowLeft,
+  BookOpen,
   Crosshair,
   KeyRound,
   Layers,
@@ -12,7 +14,14 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import {
   Group,
   Panel,
@@ -23,14 +32,32 @@ import { KnowledgeCanvas } from "@/components/canvas/KnowledgeCanvas";
 import { SourceReaderPane } from "@/components/reader/SourceReaderPane";
 import { AnchorTestBenchPanel } from "@/components/studio/AnchorTestBenchPanel";
 import { SynthesisInspector } from "@/components/studio/SynthesisInspector";
-import { useAtlasStore, type StudioRightTab } from "@/store/useAtlasStore";
+import { useAtlasStore } from "@/store/useAtlasStore";
 
 interface SplitWorkspaceProps {
   readerPanelRef: RefObject<PanelImperativeHandle | null>;
   onReaderCollapsedChange: (collapsed: boolean) => void;
 }
 
-const RIGHT_TABS: readonly StudioRightTab[] = ["canvas", "outline", "bench"];
+const COMPACT_MEDIA_QUERY = "(max-width: 1023px)";
+const VISIBLE_RIGHT_TABS = ["canvas", "outline"] as const;
+type VisibleRightTab = (typeof VISIBLE_RIGHT_TABS)[number];
+
+function subscribeCompactViewport(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const mql = window.matchMedia(COMPACT_MEDIA_QUERY);
+  mql.addEventListener("change", onStoreChange);
+  return () => mql.removeEventListener("change", onStoreChange);
+}
+
+function getCompactViewportSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia(COMPACT_MEDIA_QUERY).matches;
+}
+
+function getCompactViewportServerSnapshot(): boolean {
+  return false;
+}
 
 function formatElapsedSeconds(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -54,11 +81,9 @@ function AtlasWorkbenchPane() {
 
   const tabCanvasId = useId();
   const tabOutlineId = useId();
-  const tabBenchId = useId();
 
   const canvasTabRef = useRef<HTMLButtonElement | null>(null);
   const outlineTabRef = useRef<HTMLButtonElement | null>(null);
-  const benchTabRef = useRef<HTMLButtonElement | null>(null);
 
   const isStreaming = synthesisState.status === "streaming";
   const hasNodes = (graph?.nodes.length ?? 0) > 0;
@@ -76,24 +101,28 @@ function AtlasWorkbenchPane() {
     ? Math.max(liveTickMs, synthesisState.elapsedMs)
     : synthesisState.elapsedMs;
 
-  const focusTabButton = (tab: StudioRightTab) => {
+  const focusTabButton = (tab: VisibleRightTab) => {
     if (tab === "canvas") canvasTabRef.current?.focus();
-    else if (tab === "outline") outlineTabRef.current?.focus();
-    else benchTabRef.current?.focus();
+    else outlineTabRef.current?.focus();
   };
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const idx = RIGHT_TABS.indexOf(rightPaneTab);
-    let nextTab: StudioRightTab | null = null;
+    const currentIdx = VISIBLE_RIGHT_TABS.indexOf(
+      rightPaneTab === "outline" ? "outline" : "canvas",
+    );
+    let nextTab: VisibleRightTab | null = null;
 
     if (event.key === "ArrowRight") {
-      nextTab = RIGHT_TABS[(idx + 1) % RIGHT_TABS.length];
+      nextTab = VISIBLE_RIGHT_TABS[(currentIdx + 1) % VISIBLE_RIGHT_TABS.length];
     } else if (event.key === "ArrowLeft") {
-      nextTab = RIGHT_TABS[(idx - 1 + RIGHT_TABS.length) % RIGHT_TABS.length];
+      nextTab =
+        VISIBLE_RIGHT_TABS[
+          (currentIdx - 1 + VISIBLE_RIGHT_TABS.length) % VISIBLE_RIGHT_TABS.length
+        ];
     } else if (event.key === "Home") {
-      nextTab = RIGHT_TABS[0];
+      nextTab = VISIBLE_RIGHT_TABS[0];
     } else if (event.key === "End") {
-      nextTab = RIGHT_TABS[RIGHT_TABS.length - 1];
+      nextTab = VISIBLE_RIGHT_TABS[VISIBLE_RIGHT_TABS.length - 1];
     }
 
     if (nextTab) {
@@ -108,32 +137,33 @@ function AtlasWorkbenchPane() {
       aria-label="Không gian Bản đồ Tri thức MindAtlas"
       className="flex h-full min-w-0 flex-col overflow-hidden bg-surface-void"
     >
-      {/* Unified 40px Right-Pane Header: Canvas | Outline | Anchor Bench + Generate / Stop / Retry */}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
+      {/* Clean 42px Right-Pane Header: Bản đồ | Dàn ý + Tạo bản đồ / Dừng / Thử lại */}
+      <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-surface-base px-3">
         <div
           role="tablist"
-          aria-label="Chế độ xem Bản đồ Tri thức"
+          aria-label="Chế độ xem bản đồ tri thức"
           onKeyDown={handleTabKeyDown}
-          className="flex h-10 items-stretch gap-1"
+          className="flex h-[42px] items-stretch gap-1"
         >
           <button
             ref={canvasTabRef}
             id={tabCanvasId}
+            data-testid="tab-canvas"
             type="button"
             role="tab"
             aria-selected={rightPaneTab === "canvas"}
-            tabIndex={rightPaneTab === "canvas" ? 0 : -1}
+            tabIndex={rightPaneTab === "outline" ? -1 : 0}
             onClick={() => setRightPaneTab("canvas")}
-            className={`studio-tab inline-flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium transition-colors ${
+            className={`studio-tab inline-flex items-center gap-1.5 px-3 text-[13px] font-medium transition-colors ${
               rightPaneTab === "canvas"
                 ? "text-text-primary"
-                : "text-text-tertiary hover:text-text-secondary"
+                : "text-text-secondary hover:text-text-primary"
             }`}
           >
-            <Network className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            <span>Canvas</span>
+            <Network className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+            <span>Bản đồ</span>
             {hasNodes ? (
-              <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.2 font-mono text-[10px] tabular-nums text-text-secondary">
+              <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-text-secondary">
                 {graph?.nodes.length}
               </span>
             ) : null}
@@ -142,56 +172,39 @@ function AtlasWorkbenchPane() {
           <button
             ref={outlineTabRef}
             id={tabOutlineId}
+            data-testid="tab-outline"
             type="button"
             role="tab"
             aria-selected={rightPaneTab === "outline"}
             tabIndex={rightPaneTab === "outline" ? 0 : -1}
             onClick={() => setRightPaneTab("outline")}
-            className={`studio-tab inline-flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium transition-colors ${
+            className={`studio-tab inline-flex items-center gap-1.5 px-3 text-[13px] font-medium transition-colors ${
               rightPaneTab === "outline"
                 ? "text-text-primary"
-                : "text-text-tertiary hover:text-text-secondary"
+                : "text-text-secondary hover:text-text-primary"
             }`}
           >
-            <Layers className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            <span>Outline</span>
-          </button>
-
-          <button
-            ref={benchTabRef}
-            id={tabBenchId}
-            type="button"
-            role="tab"
-            aria-selected={rightPaneTab === "bench"}
-            tabIndex={rightPaneTab === "bench" ? 0 : -1}
-            onClick={() => setRightPaneTab("bench")}
-            className={`studio-tab inline-flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium transition-colors ${
-              rightPaneTab === "bench"
-                ? "text-text-primary"
-                : "text-text-tertiary hover:text-text-secondary"
-            }`}
-          >
-            <Crosshair className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            <span>Anchor Bench</span>
+            <Layers className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+            <span>Dàn ý</span>
           </button>
         </div>
 
-        {/* Live Synthesis Controls (Generate Atlas / Stop / Retry) */}
+        {/* Live Synthesis Controls */}
         <div className="flex items-center gap-2 py-1.5">
           {isStreaming ? (
             <>
               <div
                 role="status"
                 aria-live="polite"
-                className="flex items-center gap-2 rounded-[6px] border border-status-streaming/50 bg-surface-elevated px-2.5 py-1 font-mono text-[11px] tabular-nums text-text-secondary"
+                className="flex items-center gap-2 rounded-[6px] border border-status-streaming/50 bg-surface-elevated px-2.5 py-1 font-mono text-[11.5px] tabular-nums text-text-secondary"
               >
                 <span
                   className="h-2 w-2 rounded-full bg-status-streaming"
                   aria-hidden="true"
                 />
                 <span>
-                  Streaming · {synthesisState.nodeCount} nút ·{" "}
-                  {synthesisState.edgeCount} cạnh ·{" "}
+                  Đang tạo · {synthesisState.nodeCount} thẻ ·{" "}
+                  {synthesisState.edgeCount} liên kết ·{" "}
                   {formatElapsedSeconds(displayedElapsedMs)}
                 </span>
               </div>
@@ -199,10 +212,10 @@ function AtlasWorkbenchPane() {
               <button
                 type="button"
                 onClick={stopSynthesis}
-                className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-status-danger/60 bg-surface-elevated px-2.5 text-[12px] font-medium text-status-danger transition-colors hover:bg-status-danger/15"
+                className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-status-danger/60 bg-surface-elevated px-2.5 text-[12.5px] font-medium text-status-danger transition-colors hover:bg-status-danger/10"
               >
                 <Square className="h-3 w-3 fill-current" strokeWidth={1.5} aria-hidden="true" />
-                Stop
+                Dừng
               </button>
             </>
           ) : synthesisState.status === "error" ? (
@@ -210,36 +223,37 @@ function AtlasWorkbenchPane() {
               type="button"
               disabled={!activeDocument || units.length === 0}
               onClick={() => void generateAtlas({ mode: "initial" })}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-accent-amber px-2.5 text-[12px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-accent-amber px-3 text-[12.5px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <RotateCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              Retry
+              <RotateCw className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+              Thử lại
             </button>
           ) : (
             <button
               type="button"
+              data-testid="generate-atlas-btn"
               disabled={!activeDocument || units.length === 0}
               onClick={() => void generateAtlas({ mode: "initial" })}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-accent-amber px-2.5 text-[12px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-accent-amber px-3 text-[12.5px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover disabled:cursor-not-allowed disabled:opacity-45"
             >
               {hasNodes ? (
-                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
               ) : (
-                <Play className="h-3.5 w-3.5 fill-current" strokeWidth={1.5} aria-hidden="true" />
+                <Play className="h-3.5 w-3.5 fill-current" strokeWidth={1.6} aria-hidden="true" />
               )}
-              <span>Generate Atlas</span>
+              <span>{hasNodes ? "Tạo lại bản đồ" : "Tạo bản đồ"}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Inline synthesis error strip visible on Canvas tab */}
+      {/* Inline synthesis error strip visible on Bản đồ tab */}
       {rightPaneTab === "canvas" &&
       synthesisState.status === "error" &&
       synthesisState.errorMessage ? (
         <div
           role="alert"
-          className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-surface-overlay px-3 py-2 text-[12px] ${
+          className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-surface-overlay px-3.5 py-2 text-[13px] ${
             synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
               ? "border-border-accent"
               : "border-status-danger/50"
@@ -247,12 +261,12 @@ function AtlasWorkbenchPane() {
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 text-text-secondary">
             <AlertTriangle
-              className={`h-3.5 w-3.5 shrink-0 ${
+              className={`h-4 w-4 shrink-0 ${
                 synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
                   ? "text-accent-amber"
                   : "text-status-danger"
               }`}
-              strokeWidth={1.5}
+              strokeWidth={1.6}
               aria-hidden="true"
             />
             <span
@@ -272,19 +286,19 @@ function AtlasWorkbenchPane() {
               <button
                 type="button"
                 onClick={() => setByokModalOpen(true)}
-                className="inline-flex h-6 items-center gap-1 rounded-[4px] bg-accent-amber px-2 text-[11px] font-medium text-text-on-accent hover:bg-accent-amber-hover"
+                className="inline-flex h-7 items-center gap-1 rounded-[5px] bg-accent-amber px-2.5 text-[12px] font-medium text-text-on-accent hover:bg-accent-amber-hover"
               >
-                <KeyRound className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                <KeyRound className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
                 {synthesisState.errorCode === "FREE_QUOTA_EXCEEDED"
-                  ? "Nhập API Key (BYOK)"
+                  ? "Nhập API Key cá nhân"
                   : "API Key"}
               </button>
             ) : null}
             <button
               type="button"
               onClick={clearSynthesisError}
-              aria-label="Đóng cảnh báo lỗi tổng hợp"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-text-tertiary hover:bg-surface-subtle hover:text-text-primary"
+              aria-label="Đóng thông báo lỗi"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] text-text-tertiary hover:bg-surface-subtle hover:text-text-primary"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
             </button>
@@ -292,7 +306,7 @@ function AtlasWorkbenchPane() {
         </div>
       ) : null}
 
-      {/* Tab Panel 1: Infinite Knowledge Canvas (Default Primary View) */}
+      {/* Panel 1: Bản đồ (Infinite Knowledge Canvas) */}
       {rightPaneTab === "canvas" ? (
         <div
           role="tabpanel"
@@ -303,7 +317,7 @@ function AtlasWorkbenchPane() {
         </div>
       ) : null}
 
-      {/* Tab Panel 2: Hierarchical Outline (Stage 2 SynthesisInspector) */}
+      {/* Panel 2: Dàn ý (Hierarchical Outline) */}
       {rightPaneTab === "outline" ? (
         <div
           role="tabpanel"
@@ -314,14 +328,29 @@ function AtlasWorkbenchPane() {
         </div>
       ) : null}
 
-      {/* Tab Panel 3: Stage 1 Anchor Verification Bench */}
+      {/* Dev-only Panel: Anchor Bench (hidden from main tabs; opened exclusively via Ctrl+K) */}
       {rightPaneTab === "bench" ? (
         <div
-          role="tabpanel"
-          aria-labelledby={tabBenchId}
-          className="studio-scroll min-h-0 flex-1 overflow-auto"
+          data-testid="anchor-bench-view"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          <AnchorTestBenchPanel />
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-accent bg-accent-amber-soft px-3.5 py-2">
+            <div className="flex items-center gap-2 text-[12.5px] font-medium text-accent-amber-text">
+              <Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+              <span>Anchor Bench · Công cụ kiểm tra tọa độ trích dẫn (Dev)</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRightPaneTab("canvas")}
+              className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-border-default bg-surface-elevated px-2.5 text-[12px] font-medium text-text-primary transition-colors hover:border-border-strong hover:bg-surface-subtle"
+            >
+              <ArrowLeft className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
+              Quay lại Bản đồ
+            </button>
+          </div>
+          <div className="studio-scroll min-h-0 flex-1 overflow-auto">
+            <AnchorTestBenchPanel />
+          </div>
         </div>
       ) : null}
     </section>
@@ -332,6 +361,112 @@ export function SplitWorkspace({
   readerPanelRef,
   onReaderCollapsedChange,
 }: SplitWorkspaceProps) {
+  const isCompactViewport = useSyncExternalStore(
+    subscribeCompactViewport,
+    getCompactViewportSnapshot,
+    getCompactViewportServerSnapshot,
+  );
+  const compactActivePane = useAtlasStore((s) => s.compactActivePane);
+  const setCompactActivePane = useAtlasStore((s) => s.setCompactActivePane);
+  const activeDocument = useAtlasStore((s) => s.activeDocument);
+  const activeUnitIndex = useAtlasStore((s) => s.activeUnitIndex);
+  const unitsCount = useAtlasStore((s) => s.units.length);
+  const nodeCount = useAtlasStore((s) => s.graph?.nodes.length ?? 0);
+
+  const compactReaderTabId = useId();
+  const compactAtlasTabId = useId();
+
+  // Compact mode (< 1024px): smooth 2-mode switcher bar instead of squeezed dual panes
+  if (isCompactViewport) {
+    const unitBadge =
+      unitsCount > 0
+        ? activeDocument?.format === "pptx"
+          ? `sl. ${String(activeUnitIndex).padStart(2, "0")}/${unitsCount}`
+          : `tr. ${activeUnitIndex}/${unitsCount}`
+        : null;
+
+    return (
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div
+          data-testid="compact-workspace-switcher"
+          role="tablist"
+          aria-label="Chuyển giữa Tài liệu gốc và Bản đồ tri thức"
+          className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-border-hairline bg-surface-base px-3 py-2"
+        >
+          <button
+            id={compactReaderTabId}
+            data-testid="compact-tab-reader"
+            type="button"
+            role="tab"
+            aria-selected={compactActivePane === "reader"}
+            onClick={() => setCompactActivePane("reader")}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-[7px] border px-3 text-[13px] font-medium transition-colors duration-100 ${
+              compactActivePane === "reader"
+                ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
+                : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
+            }`}
+          >
+            <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            <span>Tài liệu gốc</span>
+            {unitBadge ? (
+              <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-text-secondary">
+                {unitBadge}
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            id={compactAtlasTabId}
+            data-testid="compact-tab-atlas"
+            type="button"
+            role="tab"
+            aria-selected={compactActivePane === "atlas"}
+            onClick={() => setCompactActivePane("atlas")}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-[7px] border px-3 text-[13px] font-medium transition-colors duration-100 ${
+              compactActivePane === "atlas"
+                ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
+                : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
+            }`}
+          >
+            <Network className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            <span>Bản đồ tri thức</span>
+            {nodeCount > 0 ? (
+              <span className="rounded-[4px] bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-text-secondary">
+                {nodeCount}
+              </span>
+            ) : null}
+          </button>
+        </div>
+
+        <div
+          role="tabpanel"
+          aria-labelledby={compactReaderTabId}
+          hidden={compactActivePane !== "reader"}
+          className={
+            compactActivePane === "reader"
+              ? "min-h-0 flex-1 overflow-hidden"
+              : "hidden"
+          }
+        >
+          <SourceReaderPane />
+        </div>
+
+        <div
+          role="tabpanel"
+          aria-labelledby={compactAtlasTabId}
+          hidden={compactActivePane !== "atlas"}
+          className={
+            compactActivePane === "atlas"
+              ? "min-h-0 flex-1 overflow-hidden"
+              : "hidden"
+          }
+        >
+          <AtlasWorkbenchPane />
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="flex min-h-0 flex-1 overflow-hidden">
       <Group
@@ -357,10 +492,10 @@ export function SplitWorkspace({
         <Separator
           id="studio-split-separator"
           className="studio-resize-separator"
-          aria-label="Điều chỉnh độ rộng giữa trình đọc tài liệu và bản đồ tri thức"
+          aria-label="Điều chỉnh độ rộng giữa tài liệu gốc và bản đồ tri thức"
         />
 
-        <Panel id="atlas-workbench" minSize="32%">
+        <Panel id="knowledge-canvas" defaultSize="62%" minSize="42%">
           <AtlasWorkbenchPane />
         </Panel>
       </Group>

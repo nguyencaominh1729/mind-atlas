@@ -1,40 +1,70 @@
 @import "tailwindcss";
 
-:root {
-  color-scheme: dark;
+/*
+ * MindAtlas v2.1 Dual-Theme Editorial Token System
+ * Default: Warm Paper Light ([data-theme="light"]) for calm, glare-free long-form reading.
+ * Alternate: Archival Charcoal Dark ([data-theme="dark"]) for low-light focus.
+ * Zero neon glows, zero purple gradients; WCAG 2.2 AA contrast verified on both themes.
+ */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
 
-  /* Surface elevation hierarchy */
-  --surface-void: #0b0b0d;
-  --surface-base: #111114;
-  --surface-elevated: #17171b;
-  --surface-overlay: #1e1e24;
-  --surface-subtle: #26262e;
+  /* Surface elevation hierarchy — Warm Paper */
+  --surface-void: #faf8f4;
+  --surface-base: #f3efe7;
+  --surface-elevated: #ffffff;
+  --surface-overlay: #fffdf9;
+  --surface-subtle: #eae4d9;
 
   /* 1px structural hairlines */
-  --border-hairline: #222228;
-  --border-default: #2f2f37;
-  --border-strong: #454550;
-  --border-accent: rgba(229, 154, 60, 0.55);
+  --border-hairline: #e2dbd0;
+  --border-default: #cfc6b7;
+  --border-strong: #a69c8c;
+  --border-accent: #e6c28b;
 
-  /* Ink hierarchy (WCAG AA/AAA verified on #17171B) */
-  --text-primary: #f2f1ee;
-  --text-secondary: #b0aea8;
-  --text-tertiary: #8c8a84;
-  --text-disabled: #575652;
-  --text-on-accent: #111114;
+  /* Ink hierarchy (WCAG 2.2 AA/AAA on #FFFFFF and #FAF8F4) */
+  --text-primary: #1c1a17;
+  --text-secondary: #5a544b;
+  --text-tertiary: #787166;
+  --text-disabled: #9c9488;
+  --text-on-accent: #ffffff;
 
-  /* Intentional warm editorial accents */
-  --accent-amber: #e59a3c;
-  --accent-amber-hover: #f0ab52;
-  --accent-amber-soft: rgba(229, 154, 60, 0.14);
-  --accent-terracotta: #d97757;
-  --accent-sand: #d4b483;
-  --accent-sage: #7fa896;
+  /* Intentional warm editorial accents & 5 node kind indicators */
+  --accent-amber: #b86e14;
+  --accent-amber-hover: #9e5b0e;
+  --accent-amber-soft: #fdf3e3;
+  --accent-amber-text: #94550c;
+  --anchor-highlight-bg: rgba(184, 110, 20, 0.16);
+  --accent-stone: #5f584d;
+  --accent-sand: #8f6626;
+  --accent-sage: #2e6e56;
+  --accent-terracotta: #b34b30;
 
-  /* Status tokens */
-  --status-success: #6fa884;
-  --status-streaming: #7c9bb8;
-  --status-danger: #e0635a;
+  /* Semantic status tokens */
+  --status-success: #2b6d4b;
+  --status-streaming: #356389;
+  --status-danger: #b83b33;
+
+  /* Canvas, edges & elevated chrome tokens */
+  --canvas-dot: #ddd5c7;
+  --minimap-bg: #f3efe7;
+  --minimap-mask: rgba(243, 239, 231, 0.72);
+  --edge-hierarchy: #b8b0a3;
+  --edge-hierarchy-macro: #968e80;
+  --edge-hierarchy-active: #5a544b;
+  --edge-supports: #2e6e56;
+  --edge-contrasts: #b34b30;
+  --edge-references: #b86e14;
+  --scrollbar-thumb: #b3aa9c;
+  --shadow-elevated: 0 8px 24px rgba(28, 26, 23, 0.08),
+    0 1px 3px rgba(28, 26, 23, 0.05);
+  --shadow-overlay: 0 18px 44px rgba(28, 26, 23, 0.14),
+    0 2px 8px rgba(28, 26, 23, 0.06);
+  --shadow-accent-ring: 0 0 0 1px rgba(184, 110, 20, 0.35);
+  --dialog-backdrop: rgba(28, 26, 23, 0.42);
+  --streaming-pulse-low: rgba(53, 99, 137, 0.38);
+  --streaming-pulse-high: rgba(53, 99, 137, 0.9);
 
   /* Motion timings */
   --motion-instant: 100ms;
@@ -42,6 +72,64 @@
   --motion-normal: 220ms;
   --motion-layout: 320ms;
   --motion-anchor-pulse: 900ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surface elevation hierarchy — Archival Charcoal */
+  --surface-void: #121110;
+  --surface-base: #161513;
+  --surface-elevated: #1a1917;
+  --surface-overlay: #22201d;
+  --surface-subtle: #2b2926;
+
+  /* 1px structural hairlines */
+  --border-hairline: #2b2926;
+  --border-default: #3a3732;
+  --border-strong: #524e47;
+  --border-accent: rgba(229, 154, 60, 0.55);
+
+  /* Ink hierarchy (WCAG 2.2 AA/AAA on #1A1917 and #121110) */
+  --text-primary: #edeae2;
+  --text-secondary: #b5b0a6;
+  --text-tertiary: #8f8a80;
+  --text-disabled: #5c5852;
+  --text-on-accent: #121110;
+
+  /* Intentional warm editorial accents & 5 node kind indicators */
+  --accent-amber: #e59a3c;
+  --accent-amber-hover: #f0ab52;
+  --accent-amber-soft: rgba(229, 154, 60, 0.14);
+  --accent-amber-text: #e59a3c;
+  --anchor-highlight-bg: rgba(229, 154, 60, 0.18);
+  --accent-stone: #c8c4ba;
+  --accent-sand: #d4b483;
+  --accent-sage: #7fa896;
+  --accent-terracotta: #d97757;
+
+  /* Semantic status tokens */
+  --status-success: #6fa884;
+  --status-streaming: #7c9bb8;
+  --status-danger: #e0635a;
+
+  /* Canvas, edges & elevated chrome tokens */
+  --canvas-dot: #262421;
+  --minimap-bg: #161513;
+  --minimap-mask: rgba(18, 17, 16, 0.72);
+  --edge-hierarchy: #3e3b36;
+  --edge-hierarchy-macro: #545049;
+  --edge-hierarchy-active: #a39d92;
+  --edge-supports: #7fa896;
+  --edge-contrasts: #d97757;
+  --edge-references: #e59a3c;
+  --scrollbar-thumb: #59554e;
+  --shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --shadow-overlay: 0 20px 50px rgba(0, 0, 0, 0.56);
+  --shadow-accent-ring: 0 0 0 1px rgba(229, 154, 60, 0.34);
+  --dialog-backdrop: rgba(12, 11, 10, 0.76);
+  --streaming-pulse-low: rgba(124, 155, 184, 0.45);
+  --streaming-pulse-high: rgba(124, 155, 184, 0.95);
 }
 
 @theme inline {
@@ -65,6 +153,8 @@
   --color-accent-amber: var(--accent-amber);
   --color-accent-amber-hover: var(--accent-amber-hover);
   --color-accent-amber-soft: var(--accent-amber-soft);
+  --color-accent-amber-text: var(--accent-amber-text);
+  --color-accent-stone: var(--accent-stone);
   --color-accent-terracotta: var(--accent-terracotta);
   --color-accent-sand: var(--accent-sand);
   --color-accent-sage: var(--accent-sage);
@@ -84,16 +174,15 @@
   outline-offset: 2px;
 }
 
-/* Infinite canvas drafting dot grid (#1E1E24 1px dots at 24px pitch on #0B0B0D) */
+/* Infinite canvas drafting dot grid */
 .atlas-dot-grid {
   background-color: var(--surface-void);
-  background-image: radial-gradient(var(--surface-overlay) 1px, transparent 1px);
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
-/* Modern standard scrollbar styling with WCAG 1.4.11 >= 3:1 thumb contrast */
+/* Modern standard scrollbar styling with WCAG 1.4.11 contrast */
 .studio-scroll {
-  --scrollbar-thumb: #555563;
   --scrollbar-track: var(--surface-base);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -181,9 +270,9 @@ dialog.studio-dialog {
   background: var(--surface-overlay);
   border: 1px solid var(--border-default);
   border-radius: 10px;
-  max-width: min(500px, calc(100vw - 32px));
+  max-width: min(520px, calc(100vw - 32px));
   width: 100%;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-overlay);
 }
 
 dialog.studio-dialog-command {
@@ -197,7 +286,7 @@ dialog.studio-dialog:modal {
 }
 
 dialog.studio-dialog::backdrop {
-  background: rgba(11, 11, 13, 0.76);
+  background: var(--dialog-backdrop);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -218,10 +307,10 @@ dialog.studio-dialog::backdrop {
 @keyframes studio-streaming-pulse {
   0%,
   100% {
-    border-color: rgba(124, 155, 184, 0.45);
+    border-color: var(--streaming-pulse-low);
   }
   50% {
-    border-color: rgba(124, 155, 184, 0.95);
+    border-color: var(--streaming-pulse-high);
   }
 }
 
@@ -231,7 +320,7 @@ dialog.studio-dialog::backdrop {
   }
 }
 
-/* Editorial Knowledge Studio React Flow overrides (zero default blue/white chrome) */
+/* Editorial Knowledge Studio React Flow overrides */
 .atlas-canvas .react-flow {
   background-color: var(--surface-void);
 }
@@ -255,7 +344,7 @@ dialog.studio-dialog::backdrop {
 }
 
 .atlas-canvas .react-flow__selection {
-  background: var(--accent-amber-soft);
+  background: var(--anchor-highlight-bg);
   border: 1px solid var(--accent-amber);
 }
 

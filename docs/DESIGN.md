@@ -1,8 +1,8 @@
 # MindAtlas — Design System (`Editorial Knowledge Studio`)
 
-> **Status:** Locked V1 Visual Foundation  
-> **Direction:** Editorial Knowledge Studio (Linear / Obsidian / Figma discipline)  
-> **UI Intelligence Baseline:** Derived from `ui-ux-pro-max` (`Minimalism & Swiss Style` · `Dark Mode` · Dials: `Variance 3/10`, `Motion 3/10`, `Density 7/10`)
+> **Status:** Locked V2.1 Dual-Theme Accessible Visual Foundation  
+> **Direction:** Editorial Knowledge Studio (Warm Paper Light default + Archival Charcoal Dark)  
+> **UI Intelligence Baseline:** Derived from `ui-ux-pro-max` (`Minimalism & Swiss Style` · Dual-Theme Light/Dark · Dials: `Variance 3/10`, `Motion 3/10`, `Density 7/10`)
 
 ---
 
@@ -11,11 +11,11 @@
 MindAtlas turns dense, long-form PDF and PPTX documents into a spatial **Infinite Knowledge Canvas** synchronized with a live source reader. Because users spend long sessions reading, tracing citations, and organizing complex arguments, the interface behaves like a precision **drafting table** rather than a marketing landing page.
 
 ### Core Principles
-1. **Stratified Dark Surfaces, Never Pure Black Glare:** Use stepped neutral charcoal-graphite layers (`#0B0B0D` → `#111114` → `#17171B` → `#1E1E24`) to communicate depth without heavy drop shadows.
+1. **Dual-Theme Stratified Surfaces (Warm Paper Default + Archival Charcoal Dark):** Default to calm, glare-free Warm Paper (`#FAF8F4` → `#F3EFE7` → `#FFFFFF`) so long-form PDF/PPTX reading feels natural on first visit, with one-click toggle (`mindatlas:theme`) to Archival Charcoal Dark (`#121110` → `#161513` → `#1A1917` → `#22201D` → `#2B2926`).
 2. **1px Structural Hairlines:** Separate panels, cards, toolbars, and metadata rows with crisp `1px solid` borders instead of fuzzy glows or thick dividers.
-3. **Typography-First Editorial Hierarchy:** Pair crisp neo-grotesque UI sans (`Inter`) with purposeful monospace metadata (`JetBrains Mono`) for page numbers, slide indices, source coordinates, and shortcut caps, plus an optional variable editorial serif (`Newsreader`) for document titles and verbatim quotes.
-4. **Intentional Warm Accent:** Reserve warm archival amber (`#E59A3C`) strictly for active focus, selected anchors, source highlight overlays, and primary actions—never decorative chrome.
-5. **Bidirectional Spatial Grounding:** Every knowledge node visibly carries its provenance (`p. 14`, `sl. 08`) and visually links to the exact normalized region in the source document.
+3. **Typography-First Editorial Hierarchy:** Pair crisp neo-grotesque UI sans (`Inter`, body `13–14px`) with purposeful monospace metadata (`JetBrains Mono`) for page numbers, slide indices, zoom `%`, and shortcut caps, plus variable editorial serif (`Newsreader`) for document titles and verbatim quotes.
+4. **Intentional Warm Accent:** Reserve warm archival amber (`#B86E14` / `#94550C` ink on Light; `#E59A3C` on Dark) strictly for active focus, selected anchors, source highlight overlays, and primary actions—never decorative chrome.
+5. **Bidirectional Spatial Grounding & Plain-Language Clarity:** Every knowledge card visibly carries its provenance (`p. 14`, `sl. 08`) to jump straight to the source excerpt (`Mở đoạn gốc`) and uses plain Vietnamese labels (`Bản đồ`, `Dàn ý`, `Tổng quan`, `Tóm tắt`, `Chi tiết`, `Đối chiếu nhiều file`, `Đào sâu nhánh`, `Tự động sắp xếp`).
 
 ### Strict Anti-Patterns (Forbidden)
 - **No purple/violet/magenta "AI template" gradients**, glowing orbs, or animated mesh backgrounds.
@@ -26,71 +26,73 @@ MindAtlas turns dense, long-form PDF and PPTX documents into a spatial **Infinit
 
 ---
 
-## 2. Color Token System
+## 2. Dual-Theme Color Token System (Light & Dark)
 
-All tokens are defined as CSS custom properties in `src/app/globals.css` and mapped into Tailwind v4 `@theme inline`.
+All tokens are defined as CSS custom properties in `src/app/globals.css` under `:root, [data-theme="light"]` (Warm Paper default) and `[data-theme="dark"]` (Archival Charcoal), mapped into Tailwind v4 `@theme inline`. Theme persistence (`mindatlas:theme`) and synchronous `<head>` anti-FOUC initialization live in `src/lib/ui/theme.ts` and `src/app/layout.tsx`.
 
 ### 2.1 Surface Elevation Hierarchy
 
-| Token | Hex / Value | Usage |
-| :--- | :--- | :--- |
-| `--surface-void` | `#0B0B0D` | Infinite canvas background (paired with `#1E1E24` 1px dot grid at 24px pitch) |
-| `--surface-base` | `#111114` | Primary app chrome: top studio bar, left source reader shell, inspector rail |
-| `--surface-elevated` | `#17171B` | Resting Atlas node cards, floating canvas HUD pills, PDF page stage frame |
-| `--surface-overlay` | `#1E1E24` | Hovered/focused node cards, command palette (`⌘K`), menus, popovers |
-| `--surface-subtle` | `#26262E` | Active tab fill, citation chips, `<kbd>` shortcut caps, hover states in lists |
+| Token | Light (Warm Paper — Default) | Dark (Archival Charcoal) | Usage |
+| :--- | :--- | :--- | :--- |
+| `--surface-void` | `#FAF8F4` | `#121110` | Infinite canvas background (paired with 24px `--canvas-dot` grid) |
+| `--surface-base` | `#F3EFE7` | `#161513` | Primary app chrome: top studio bar, left source reader shell, header rails |
+| `--surface-elevated` | `#FFFFFF` | `#1A1917` | Resting Atlas node cards, floating canvas HUD pills, PDF/Slide page stages |
+| `--surface-overlay` | `#FFFDF9` | `#22201D` | Hovered/focused node cards, command palette (`⌘K`), dialogs, menus |
+| `--surface-subtle` | `#EAE4D9` | `#2B2926` | Active pills, citation chips, `<kbd>` shortcut caps, hover states in lists |
+| `--canvas-dot` | `#DDD5C7` | `#262421` | 1px canvas drafting dot grid at 24px pitch |
 
 ### 2.2 Borders & Hairlines (1px Discipline)
 
-| Token | Value | Usage |
-| :--- | :--- | :--- |
-| `--border-hairline` | `#222228` (`rgba(255,255,255,0.07)`) | Pane dividers, resting canvas node borders, subtle internal card rules |
-| `--border-default` | `#2F2F37` (`rgba(255,255,255,0.12)`) | Interactive inputs, buttons, hovered canvas nodes, resize divider idle |
-| `--border-strong` | `#454550` (`rgba(255,255,255,0.22)`) | Active pane framing, keyboard-focused non-accent controls |
-| `--border-accent` | `rgba(229, 154, 60, 0.55)` | Selected Atlas node, linked citation card, active resize handle |
-
-### 2.3 Typography Ink Hierarchy
-
-All primary/secondary/tertiary ink colors meet WCAG 2.2 AA contrast (`>= 4.5:1`) on `--surface-elevated` (`#17171B`) and `--surface-base` (`#111114`).
-
-| Token | Hex | Contrast on `#17171B` | Usage |
+| Token | Light (Warm Paper) | Dark (Archival Charcoal) | Usage |
 | :--- | :--- | :--- | :--- |
-| `--text-primary` | `#F2F1EE` | `15.4:1` (AAA) | Node titles, headings, primary controls, active labels |
-| `--text-secondary` | `#B0AEA8` | `8.0:1` (AAA) | Node summaries, inspector descriptions, secondary buttons |
-| `--text-tertiary` | `#8C8A84` | `5.1:1` (AA) | Mono page citations (`p. 14`), timestamps, metadata captions |
-| `--text-disabled` | `#575652` | `2.4:1` (N/A) | Disabled controls, placeholder hints (never essential info) |
-| `--text-on-accent` | `#111114` | `8.9:1` (AAA) on `#E59A3C` | Text/icons inside solid amber CTA buttons |
+| `--border-hairline` | `#E2DBD0` | `#2B2926` | Pane dividers, resting canvas node borders, subtle internal card rules |
+| `--border-default` | `#CFC6B7` | `#3A3732` | Interactive inputs, buttons, hovered canvas nodes, controls |
+| `--border-strong` | `#A69C8C` | `#524E47` | Active pane framing, hovered interactive controls |
+| `--border-accent` | `#E6C28B` | `rgba(229, 154, 60, 0.55)` | Selected Atlas node, linked citation card, active resize handle |
+
+### 2.3 Typography Ink Hierarchy (WCAG 2.2 AA Verified)
+
+All primary/secondary/tertiary ink colors meet WCAG 2.2 AA contrast (`>= 4.5:1`) on elevated card surfaces in both Light (`#FFFFFF` / `#FAF8F4`) and Dark (`#1A1917` / `#121110`).
+
+| Token | Light Hex (Contrast on `#FFF`) | Dark Hex (Contrast on `#1A1917`) | Usage |
+| :--- | :--- | :--- | :--- |
+| `--text-primary` | `#1C1A17` (`17.4:1` AAA) | `#EDEAE2` (`14.6:1` AAA) | Node titles, headings, primary controls, active labels |
+| `--text-secondary` | `#5A544B` (`7.5:1` AAA) | `#B5B0A6` (`8.1:1` AAA) | Node summaries, inspector descriptions, secondary buttons |
+| `--text-tertiary` | `#787166` (`4.8:1` AA) | `#8F8A80` (`5.1:1` AA) | Mono page citations (`p. 14`), timestamps, metadata captions |
+| `--text-disabled` | `#9C9488` (N/A) | `#5C5852` (N/A) | Disabled controls, placeholder hints (never essential info) |
+| `--text-on-accent` | `#FFFFFF` (`5.3:1` on hover) | `#121110` (`8.1:1` AAA) | Text/icons inside solid amber CTA buttons |
 
 ### 2.4 Warm Accent & Semantic Status Tokens
 
-| Role | Token | Hex / Value | Usage |
-| :--- | :--- | :--- | :--- |
-| **Primary Accent** | `--accent-amber` | `#E59A3C` | Primary CTA, selected node border/ring, active citation beam, focus ring |
-| **Accent Hover** | `--accent-amber-hover` | `#F0AB52` | Hover state for primary CTA & active anchor chips |
-| **Accent Tint** | `--accent-amber-soft` | `rgba(229, 154, 60, 0.14)` | Source PDF/PPTX highlight bounding box fill, active citation pill bg |
-| **Secondary Warm** | `--accent-terracotta` | `#D97757` | Contradiction/tension edges, open questions, critical annotations |
-| **Success** | `--status-success` | `#6FA884` | Verified anchor, saved IndexedDB indicator, parse complete |
-| **Processing / AI** | `--status-streaming` | `#7C9BB8` | Muted steel-blue for active streaming progress (never purple/neon) |
-| **Danger** | `--status-danger` | `#E0635A` | Parse failure, delete confirmation, invalid API key |
+| Role | Token | Light (Warm Paper) | Dark (Archival Charcoal) | Usage |
+| :--- | :--- | :--- | :--- | :--- |
+| **Primary Accent** | `--accent-amber` | `#B86E14` | `#E59A3C` | Primary CTA, selected node rule, active anchor border, focus ring |
+| **Accent Hover** | `--accent-amber-hover` | `#9E5B0E` | `#F0AB52` | Hover state for primary CTA buttons |
+| **Accent Tint** | `--accent-amber-soft` | `#FDF3E3` | `rgba(229, 154, 60, 0.14)` | Source highlight fill, active citation pill & banner surface |
+| **Accent Ink** | `--accent-amber-text` | `#94550C` (`5.5:1` AA) | `#E59A3C` (`7.5:1` AAA) | High-contrast small label/chip text on `--accent-amber-soft` |
+| **Secondary Warm** | `--accent-terracotta` | `#B34B30` (`5.3:1` AA) | `#D97757` (`5.6:1` AA) | Contrasting edges, open questions, critical annotations |
+| **Success** | `--status-success` | `#2B6D4B` (`6.2:1` AA) | `#6FA884` (`6.4:1` AA) | Verified anchor, saved state, parse complete |
+| **Processing / AI** | `--status-streaming` | `#356389` (`6.4:1` AA) | `#7C9BB8` (`6.1:1` AA) | Muted steel-blue for active streaming progress |
+| **Danger** | `--status-danger` | `#B83B33` (`5.7:1` AA) | `#E0635A` (`5.1:1` AA) | Parse failure, delete confirmation, invalid API key |
 
 ### 2.5 Semantic Node Kind & Edge Tokens
 
-Nodes keep the same dark `#17171B` card surface; kind is differentiated via a crisp **2px top/left accent rule** and a small mono kind pill—never loud full-bleed colored boxes.
+Nodes keep the unified card surface (`--surface-elevated`); kind is differentiated via a crisp **2px top/left accent rule** and a small mono kind pill—never loud full-bleed colored boxes.
 
-| Node Kind (`AtlasNodeKind`) | Indicator Color | Visual Signature |
-| :--- | :--- | :--- |
-| `root` (Document Root) | `#E59A3C` (Amber) | 2px left amber rule, `Newsreader` title, document metadata strip |
-| `section` (Chapter / Deck Group) | `#C8C4BA` (Warm Stone) | 2px top stone rule, bold uppercase mono section index (`§ 02`) |
-| `concept` (Core Claim / Idea) | `#D4B483` (Warm Sand) | 1px border + sand dot indicator, summary + bullet takeaways |
-| `evidence` (Quote / Data / Figure) | `#7FA896` (Archival Sage) | Left inset quote rule (`2px solid #7FA896`), mandatory `SourceAnchor` chip |
-| `question` (Synthesis / Critique) | `#D97757` (Terracotta) | Subtle dashed inner divider, prompts follow-up drilldown |
+| Node Kind (`AtlasNodeKind`) | Token | Light Hex | Dark Hex | Visual Signature |
+| :--- | :--- | :--- | :--- | :--- |
+| `root` (`TÀI LIỆU`) | `--accent-amber` | `#B86E14` | `#E59A3C` | 2px left amber rule, `Newsreader` title |
+| `section` (`PHẦN`) | `--accent-stone` | `#5F584D` | `#C8C4BA` | 2px top stone rule, mono section index (`§ 02`) |
+| `concept` (`KHÁI NIỆM`) | `--accent-sand` | `#8F6626` | `#D4B483` | 1px border + warm sand dot indicator |
+| `evidence` (`BẰNG CHỨNG`) | `--accent-sage` | `#2E6E56` | `#7FA896` | Left inset quote rule (`2px solid`), clickable source chip |
+| `question` (`CÂU HỎI`) | `--accent-terracotta` | `#B34B30` | `#D97757` | Subtle dashed inner divider, follow-up drilldown prompt |
 
-| Edge Relation (`AtlasEdgeRelation`) | Stroke Color | Stroke Style |
-| :--- | :--- | :--- |
-| `hierarchy` (Parent → Child) | `#383842` (Active: `#8C8A84`) | `1.25px` solid smoothstep/bezier |
-| `supports` (Evidence → Claim) | `#7FA896` | `1.25px` solid, subtle arrowhead |
-| `contrasts` (Tension / Exception) | `#D97757` | `1.25px` dashed (`4 4`) |
-| `references` (Cross-section link) | `#E59A3C` (Idle: `0.45` opacity) | `1.25px` dotted (`2 3`), `1.75px` solid on hover |
+| Edge Relation (`AtlasEdgeRelation`) | Token | Light Stroke | Dark Stroke | Stroke Style |
+| :--- | :--- | :--- | :--- | :--- |
+| `hierarchy` (`PHÂN CẤP`) | `--edge-hierarchy` | `#B8B0A3` (Active: `#5A544B`) | `#3E3B36` (Active: `#A39D92`) | `1.3px` solid smoothstep |
+| `supports` (`CỦNG CỐ`) | `--edge-supports` | `#2E6E56` | `#7FA896` | `1.35px` solid, subtle arrowhead |
+| `contrasts` (`ĐỐI LẬP`) | `--edge-contrasts` | `#B34B30` | `#D97757` | `1.35px` dashed (`4 4`) |
+| `references` (`LIÊN QUAN`) | `--edge-references` | `#B86E14` | `#E59A3C` | `1.35px` dotted (`2 3`), solid on hover |
 
 ---
 
@@ -153,14 +155,17 @@ Tuned for `Density: 7/10` (high information clarity with generous internal breat
 
 To keep graphs with **50–300+ nodes** effortlessly scannable at any zoom level without DOM overload, MindAtlas implements deterministic **3-tier Semantic Zoom** driven by a memoized React Flow viewport selector (`useStore` quantized to `"macro" | "meso" | "micro"` so node components **only** re-render when crossing a tier boundary, never on every wheel frame).
 
-### 5.1 Hysteresis Thresholds
-- **Macro → Meso:** crosses upward at `zoom >= 0.52` | **Meso → Macro:** crosses downward at `zoom < 0.48`
-- **Meso → Micro:** crosses upward at `zoom >= 1.08` | **Micro → Meso:** crosses downward at `zoom < 1.02`
-*(Initial threshold defaults when jumping via `fitView`: `< 0.50` = Macro, `0.50–1.05` = Meso, `>= 1.05` = Micro.)*
+### 5.1 Non-Overlapping Thresholds, Hysteresis & Manual Lock
+- **Non-overlapping ranges (`zoomTierMode === "auto"`):**
+  - **Tổng quan (Macro):** `< 50%` (`zoom < 0.50`)
+  - **Tóm tắt (Meso):** `50% – dưới 105%` (`0.50 <= zoom < 1.05`)
+  - **Chi tiết (Micro):** `≥ 105%` (`zoom >= 1.05`)
+- **Hysteresis deadbands (auto mode):** Macro ↔ Meso at `0.48 / 0.52`; Meso ↔ Micro at `1.02 / 1.08`.
+- **Manual Display Lock (`zoomTierMode: "auto" | "macro" | "meso" | "micro"`):** Users can lock any single tier directly from `ZoomHud` so continuous zooming never changes card density unexpectedly, or click `Tự động` to resume automatic transitions.
 
 ### 5.2 Tier Specification Matrix
 
-| Dimension | Tier 1: **Macro** (`zoom < 0.50`) — *Atlas Overview* | Tier 2: **Meso** (`0.50 – 1.05`) — *Studio Reading (Default)* | Tier 3: **Micro** (`zoom >= 1.05`) — *Deep Evidence* |
+| Dimension | Tier 1: **Tổng quan / Macro** (`< 50%`) | Tier 2: **Tóm tắt / Meso** (`50% – dưới 105%`) | Tier 3: **Chi tiết / Micro** (`≥ 105%`) |
 | :--- | :--- | :--- | :--- |
 | **User Intent** | See document macro-structure, chapter clusters, and major branches at a glance. | Read claims, compare relationships, reorganize or expand branches. | Inspect verbatim quotes, verify exact citations, run AI drilldown. |
 | **Root & Section Nodes** | High-contrast enlarged title (`18px` bold, 2-line clamp), bold left/top accent rule, mono descendant count badge (`14`). | Header with `§` index + page range (`p. 1–12`), `16px` title, 2-line chapter synthesis, collapse/expand button. | Full synthesis paragraph, key theme tags, quick action bar (`Expand subtree`, `Jump to start page`). |

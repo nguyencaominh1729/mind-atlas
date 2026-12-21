@@ -33,6 +33,7 @@ export function PptxSlideViewer({
 }: PptxSlideViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const slideElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const ignoreObserverUntilRef = useRef<number>(0);
   const [containerWidth, setContainerWidth] = useState<number>(480);
   const [mediaState, setMediaState] = useState<{
     blob: Blob | null;
@@ -89,6 +90,7 @@ export function PptxSlideViewer({
     if (!container || typeof ResizeObserver === "undefined") return;
 
     const updateWidth = () => {
+      if (container.clientWidth <= 0) return;
       setContainerWidth(Math.max(260, container.clientWidth - 36));
     };
     updateWidth();
@@ -123,7 +125,7 @@ export function PptxSlideViewer({
             primary = idx;
           }
         }
-        if (primary > 0) {
+        if (primary > 0 && Date.now() >= ignoreObserverUntilRef.current) {
           onVisibleUnitChange(primary);
         }
       },
@@ -137,40 +139,61 @@ export function PptxSlideViewer({
     return () => observer.disconnect();
   }, [units, onVisibleUnitChange]);
 
+  const slideWidth = Math.max(260, Math.round(Math.min(containerWidth, 880) * zoom));
+
   useEffect(() => {
     if (scrollRequestNonce === 0) return;
+    ignoreObserverUntilRef.current = Date.now() + 600;
     const container = scrollContainerRef.current;
     const target = slideElementsRef.current.get(activeUnitIndex);
     if (!container || !target) return;
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    container.scrollTo({
-      top: Math.max(0, target.offsetTop - 16),
-      behavior: reducedMotion ? "auto" : "smooth",
+    const raf = window.requestAnimationFrame(() => {
+      if (container.clientHeight <= 0) return;
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      container.scrollTo({
+        top: Math.max(0, target.offsetTop - 16),
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
     });
+    return () => window.cancelAnimationFrame(raf);
   }, [activeUnitIndex, scrollRequestNonce]);
 
   useEffect(() => {
     if (!activeAnchor || activeAnchor.unitKind !== unitKind) return;
+    ignoreObserverUntilRef.current = Date.now() + 650;
     const container = scrollContainerRef.current;
     const target = slideElementsRef.current.get(activeAnchor.unitIndex);
     if (!container || !target) return;
 
-    const firstRect = activeAnchor.rects[0];
-    const yRatio = firstRect ? firstRect.y : 0;
-    const targetTop =
-      target.offsetTop +
-      yRatio * target.clientHeight -
-      container.clientHeight * 0.28;
+    const scrollToAnchor = (instant: boolean) => {
+      if (container.clientHeight <= 0) return;
+      const firstRect = activeAnchor.rects[0];
+      const yRatio = firstRect ? firstRect.y : 0;
+      const targetTop =
+        target.offsetTop +
+        yRatio * target.clientHeight -
+        container.clientHeight * 0.28;
+      const reducedMotion =
+        instant || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      container.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    };
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    container.scrollTo({
-      top: Math.max(0, targetTop),
-      behavior: reducedMotion ? "auto" : "smooth",
+    const raf1 = window.requestAnimationFrame(() => {
+      scrollToAnchor(false);
     });
-  }, [activeAnchor, anchorPulseNonce, unitKind]);
+    const timer = window.setTimeout(() => {
+      scrollToAnchor(true);
+    }, 180);
 
-  const slideWidth = Math.max(260, Math.round(Math.min(containerWidth, 880) * zoom));
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.clearTimeout(timer);
+    };
+  }, [activeAnchor, anchorPulseNonce, unitKind, slideWidth]);
 
   return (
     <div

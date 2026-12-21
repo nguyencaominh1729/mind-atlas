@@ -61,17 +61,17 @@ function isEditableTarget(target: EventTarget | null): boolean {
 function getMiniMapNodeColor(node: AtlasFlowNode): string {
   switch (node.data.kind) {
     case "root":
-      return "#E59A3C";
+      return "var(--accent-amber)";
     case "section":
-      return "#C8C4BA";
+      return "var(--accent-stone)";
     case "concept":
-      return "#D4B483";
+      return "var(--accent-sand)";
     case "evidence":
-      return "#7FA896";
+      return "var(--accent-sage)";
     case "question":
-      return "#D97757";
+      return "var(--accent-terracotta)";
     default:
-      return "#8C8A84";
+      return "var(--text-tertiary)";
   }
 }
 
@@ -579,40 +579,40 @@ function KnowledgeCanvasInner() {
   if (!graph || graph.nodes.length === 0) {
     return (
       <div className="atlas-dot-grid flex h-full w-full items-center justify-center p-6">
-        <div className="max-w-md rounded-[10px] border border-border-default bg-surface-elevated p-6 text-center">
-          <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber">
-            INFINITE KNOWLEDGE CANVAS
+        <div className="max-w-md rounded-[10px] border border-border-default bg-surface-elevated p-6 text-center shadow-[var(--shadow-elevated)]">
+          <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-accent-amber-text">
+            BẢN ĐỒ TRI THỨC
           </span>
           <h2 className="mt-2 font-editorial text-[22px] font-medium leading-[1.3] tracking-[-0.02em] text-text-primary">
             {activeDocument
-              ? "Sẵn sàng dựng Bản đồ Tri thức"
+              ? "Sẵn sàng dựng bản đồ tri thức"
               : "Chưa có tài liệu nào được mở"}
           </h2>
-          <p className="mt-2 text-[13px] leading-[1.55] text-text-secondary">
+          <p className="mt-2 text-[13.5px] leading-[1.55] text-text-secondary">
             {activeDocument
-              ? `Tài liệu "${activeDocument.fileName}" đã trích xuất ${units.length} ${
+              ? `Tài liệu "${activeDocument.fileName}" đã đọc xong ${units.length} ${
                   activeDocument.format === "pdf" ? "trang" : "slide"
-                }. Bấm Generate Atlas ở thanh trên để phát trực tiếp đồ thị tri thức lên canvas.`
-              : "Mở Instant Demo (0 API call) để trải nghiệm ngay Semantic Zoom 3 tầng và liên kết trích dẫn 2 chiều, hoặc tải tệp PDF/PPTX."}
+                }. Bấm Tạo bản đồ ở thanh trên để tự động dựng sơ đồ tri thức kèm trích dẫn.`
+              : "Mở tài liệu mẫu để trải nghiệm ngay bản đồ 3 mức hiển thị và đối chiếu 2 chiều, hoặc tải lên tệp PDF/PowerPoint của bạn."}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
             {activeDocument && units.length > 0 ? (
               <button
                 type="button"
                 onClick={() => void generateAtlas({ mode: "initial" })}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-accent-amber px-3.5 text-[12.5px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
+                className="inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-accent-amber px-4 text-[13px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
               >
                 <Play className="h-3.5 w-3.5 fill-current" strokeWidth={1.5} aria-hidden="true" />
-                Generate Atlas
+                Tạo bản đồ
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => void loadInstantDemo()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-accent-amber px-3.5 text-[12.5px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
+                className="inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-accent-amber px-4 text-[13px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
               >
                 <BookMarked className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Mở Instant Demo (0 API call)
+                Xem tài liệu mẫu
               </button>
             )}
           </div>
@@ -645,7 +645,7 @@ function KnowledgeCanvasInner() {
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7FA896" />
+            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--edge-supports)" />
           </marker>
           <marker
             id="atlas-arrow-contrasts"
@@ -656,7 +656,7 @@ function KnowledgeCanvasInner() {
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97757" />
+            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--edge-contrasts)" />
           </marker>
           <marker
             id="atlas-arrow-references"
@@ -667,7 +667,7 @@ function KnowledgeCanvasInner() {
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#E59A3C" />
+            <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--edge-references)" />
           </marker>
         </defs>
       </svg>
@@ -688,7 +688,7 @@ function KnowledgeCanvasInner() {
         zoomOnScroll
         zoomOnDoubleClick={false}
         connectionLineStyle={{
-          stroke: "#E59A3C",
+          stroke: "var(--accent-amber)",
           strokeWidth: 1.5,
           strokeDasharray: "3 3",
         }}
@@ -705,8 +705,8 @@ function KnowledgeCanvasInner() {
           variant={BackgroundVariant.Dots}
           gap={24}
           size={1}
-          color="#1E1E24"
-          bgColor="#0B0B0D"
+          color="var(--canvas-dot)"
+          bgColor="var(--surface-void)"
         />
 
         {showMiniMap ? (
@@ -715,9 +715,9 @@ function KnowledgeCanvasInner() {
             pannable
             zoomable
             nodeColor={getMiniMapNodeColor}
-            bgColor="#111114"
-            maskColor="rgba(11, 11, 13, 0.72)"
-            className="!rounded-[8px] !border !border-border-default"
+            bgColor="var(--minimap-bg)"
+            maskColor="var(--minimap-mask)"
+            className="!rounded-[8px] !border !border-border-default !shadow-[var(--shadow-elevated)]"
           />
         ) : null}
       </ReactFlow>
@@ -727,7 +727,7 @@ function KnowledgeCanvasInner() {
         {pinnedCount > 0 ? (
           <span
             data-testid="canvas-pinned-badge"
-            className="inline-flex items-center gap-1 rounded-[6px] border border-border-accent bg-surface-elevated px-2 py-1 font-mono text-[10.5px] font-medium tabular-nums text-accent-amber"
+            className="inline-flex items-center gap-1 rounded-[6px] border border-border-accent bg-surface-elevated px-2 py-1 font-mono text-[11px] font-medium tabular-nums text-accent-amber-text shadow-[var(--shadow-elevated)]"
           >
             <Pin className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
             <span>{pinnedCount} đã ghim</span>
@@ -735,15 +735,15 @@ function KnowledgeCanvasInner() {
         ) : null}
         <span
           data-testid="canvas-node-count"
-          className="inline-flex items-center gap-1.5 rounded-[6px] border border-border-hairline bg-surface-elevated px-2 py-1 font-mono text-[10.5px] tabular-nums text-text-tertiary"
+          className="inline-flex items-center gap-1.5 rounded-[6px] border border-border-default bg-surface-elevated px-2.5 py-1 font-mono text-[11px] tabular-nums text-text-secondary shadow-[var(--shadow-elevated)]"
         >
           <span>
             {visibleSubgraph.hiddenNodeIds.size > 0
-              ? `${flowNodes.length}/${rawNodes?.length ?? flowNodes.length} nút`
-              : `${flowNodes.length} nút`}
+              ? `${flowNodes.length}/${rawNodes?.length ?? flowNodes.length} thẻ`
+              : `${flowNodes.length} thẻ`}
           </span>
           <span aria-hidden="true">·</span>
-          <span>{flowEdges.length} cạnh</span>
+          <span>{flowEdges.length} liên kết</span>
         </span>
       </div>
 

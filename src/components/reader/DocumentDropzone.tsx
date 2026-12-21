@@ -50,22 +50,21 @@ export function DocumentDropzone({
         }`}
       >
         <div className="mb-4 flex items-center justify-between border-b border-border-hairline pb-3">
-          <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber">
-            SOURCE INGESTION
+          <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-accent-amber-text">
+            TẢI TÀI LIỆU NGUỒN
           </span>
-          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-status-success">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.06em] text-status-success">
             <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            100% Client-Side
+            Xử lý cục bộ
           </span>
         </div>
 
         <h2 className="font-editorial text-[22px] font-medium leading-[1.3] tracking-[-0.02em] text-text-primary">
-          Mở tài liệu PDF hoặc PPTX
+          Mở tài liệu PDF hoặc PowerPoint
         </h2>
-        <p className="mt-2 text-[13px] leading-[1.55] text-text-secondary">
-          Kéo-thả tệp vào đây hoặc chọn từ máy. Văn bản, cấu trúc mục lục và tọa độ
-          trích dẫn chuẩn hóa <span className="font-mono text-[12px] text-text-primary">0..1</span>{" "}
-          được trích xuất hoàn toàn cục bộ và lưu trong IndexedDB.
+        <p className="mt-2 text-[13.5px] leading-[1.55] text-text-secondary">
+          Kéo-thả tệp vào đây hoặc chọn từ máy (hỗ trợ cả PDF scan ảnh). Văn bản và vị trí
+          trích dẫn được xử lý hoàn toàn trên trình duyệt của bạn.
         </p>
 
         <div className="mt-4 grid grid-cols-2 gap-2">
@@ -138,7 +137,7 @@ export function DocumentDropzone({
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
-              Mở Instant Demo (0 API)
+              Xem tài liệu mẫu
             </button>
           ) : null}
 

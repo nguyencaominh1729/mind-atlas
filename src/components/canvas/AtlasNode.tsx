@@ -42,35 +42,35 @@ interface KindVisualConfig {
 
 const KIND_CONFIG: Record<AtlasNodeKind, KindVisualConfig> = {
   root: {
-    eyebrow: "ROOT",
+    eyebrow: "TÀI LIỆU",
     dotClass: "bg-accent-amber",
     accentRuleClass: "border-l-2 border-l-accent-amber",
-    eyebrowTextClass: "text-accent-amber",
+    eyebrowTextClass: "text-accent-amber-text",
     widthClass: "w-[340px]",
   },
   section: {
-    eyebrow: "SECTION",
-    dotClass: "bg-[#C8C4BA]",
-    accentRuleClass: "border-t-2 border-t-[#C8C4BA]",
-    eyebrowTextClass: "text-[#C8C4BA]",
+    eyebrow: "PHẦN",
+    dotClass: "bg-accent-stone",
+    accentRuleClass: "border-t-2 border-t-accent-stone",
+    eyebrowTextClass: "text-accent-stone",
     widthClass: "w-[312px]",
   },
   concept: {
-    eyebrow: "CONCEPT",
+    eyebrow: "KHÁI NIỆM",
     dotClass: "bg-accent-sand",
     accentRuleClass: "",
     eyebrowTextClass: "text-accent-sand",
     widthClass: "w-[296px]",
   },
   evidence: {
-    eyebrow: "EVIDENCE",
+    eyebrow: "BẰNG CHỨNG",
     dotClass: "bg-accent-sage",
     accentRuleClass: "border-l-2 border-l-accent-sage",
     eyebrowTextClass: "text-accent-sage",
     widthClass: "w-[308px]",
   },
   question: {
-    eyebrow: "QUESTION",
+    eyebrow: "CÂU HỎI",
     dotClass: "bg-accent-terracotta",
     accentRuleClass: "border-l-2 border-l-accent-terracotta",
     eyebrowTextClass: "text-accent-terracotta",
@@ -133,7 +133,7 @@ function resolveCrossAnchorDisplay(
   if (anchor.documentTitle?.trim()) {
     const shortTitle = formatShortDocumentLabel(anchor.documentTitle, 12);
     return {
-      accentHex: "#E59A3C",
+      accentHex: "var(--accent-amber)",
       compactLabel: `${shortTitle} · ${unitTag}`,
       detailedLabel: `${shortTitle} · ${unitTag}`,
       fullTooltip: `${anchor.documentTitle} · ${unitTag}`,
@@ -248,7 +248,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
     : formatUnitRange(format, data.unitRange);
 
   const borderClass = isSelected
-    ? "border-border-accent shadow-[0_0_0_1px_rgba(229,154,60,0.34)]"
+    ? "border-border-accent shadow-[var(--shadow-accent-ring)]"
     : isStreaming
       ? "studio-streaming-card border-status-streaming/75"
       : "border-border-hairline hover:border-border-default";
@@ -366,7 +366,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
       aria-label={`${kindStyle.eyebrow}: ${data.title}`}
       className={`group relative rounded-[8px] border text-left transition-colors duration-150 ${
         isEditing
-          ? "w-[336px] border-border-accent bg-surface-overlay shadow-[0_14px_38px_rgba(0,0,0,0.55)]"
+          ? "w-[336px] border-border-accent bg-surface-overlay shadow-[var(--shadow-overlay)]"
           : `[contain:layout_style] ${kindStyle.widthClass} ${borderClass} ${surfaceClass}`
       } ${kindStyle.accentRuleClass}`}
     >
@@ -391,7 +391,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
       {!isEditing && zoomTier === "macro" ? (
         <div className="px-3.5 py-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em]">
+            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.08em]">
               <span
                 className={`h-2 w-2 shrink-0 rounded-full ${kindStyle.dotClass}`}
                 aria-hidden="true"
@@ -418,7 +418,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                   }
                   className={`nodrag nokey inline-flex min-h-[24px] min-w-[24px] items-center justify-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 transition-colors duration-100 ${
                     isCollapsed
-                      ? "border-border-accent bg-accent-amber-soft text-accent-amber"
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
                       : "border-border-default bg-surface-subtle text-text-secondary hover:border-border-strong hover:text-text-primary"
                   }`}
                 >
@@ -472,7 +472,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 aria-hidden="true"
               />
               <span
-                className={`font-mono text-[10px] font-medium uppercase tracking-[0.08em] ${kindStyle.eyebrowTextClass}`}
+                className={`shrink-0 whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.08em] ${kindStyle.eyebrowTextClass}`}
               >
                 {kindStyle.eyebrow}
               </span>
@@ -485,7 +485,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 <span
                   data-testid="node-cross-badge"
                   title="Nút có liên kết đối chiếu xuyên tài liệu"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent/60 bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.04em] text-accent-amber"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.04em] text-accent-amber-text"
                 >
                   <GitCompareArrows
                     className="h-2.5 w-2.5 shrink-0"
@@ -525,7 +525,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                   }
                   className={`nodrag nokey inline-flex min-h-[24px] min-w-[24px] items-center justify-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums transition-colors duration-100 ${
                     isCollapsed
-                      ? "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber-text hover:bg-accent-amber hover:text-text-on-accent"
                       : "border-border-default bg-surface-subtle text-text-secondary hover:border-border-strong hover:text-text-primary"
                   }`}
                 >
@@ -560,7 +560,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
           </h3>
 
           {data.summary ? (
-            <p className="mt-1.5 line-clamp-3 text-[12.5px] leading-[1.55] text-text-secondary">
+            <p className="mt-1.5 line-clamp-3 text-[13px] leading-[1.55] text-text-secondary">
               {data.summary}
             </p>
           ) : null}
@@ -585,12 +585,12 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                   data-anchor-id={primaryAnchor.id}
                   data-anchor-doc-id={primaryAnchor.documentId ?? ""}
                   onClick={(e) => handleAnchorClick(e, primaryAnchor)}
-                  aria-label={`Xem trích dẫn ${primaryAnchorMeta ? primaryAnchorMeta.fullTooltip : formatUnitChip(format, primaryAnchor.unitIndex)} trong trình đọc nguồn`}
-                  title={`Nhảy tới ${primaryAnchorMeta ? primaryAnchorMeta.fullTooltip : formatUnitChip(format, primaryAnchor.unitIndex)} và đánh dấu đoạn gốc`}
+                  aria-label={`Mở đoạn gốc ${primaryAnchorMeta ? primaryAnchorMeta.fullTooltip : formatUnitChip(format, primaryAnchor.unitIndex)} trong tài liệu nguồn`}
+                  title={`Mở đoạn gốc · ${primaryAnchorMeta ? primaryAnchorMeta.fullTooltip : formatUnitChip(format, primaryAnchor.unitIndex)}`}
                   className={`nodrag nokey inline-flex min-h-[24px] max-w-[195px] items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
                     activeAnchorIdOnNode === primaryAnchor.id
                       ? "border-accent-amber bg-accent-amber text-text-on-accent"
-                      : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                      : "border-border-accent bg-accent-amber-soft text-accent-amber-text hover:bg-accent-amber hover:text-text-on-accent"
                   }`}
                 >
                   {primaryAnchorMeta?.accentHex ? (
@@ -638,11 +638,11 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 disabled={isStreamingAny}
                 onClick={handleExpandNode}
                 aria-label={`Đào sâu nhánh "${data.title}"`}
-                title="Đào sâu nhánh bằng AI (E)"
-                className={`nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-45 ${
+                title="Đào sâu nhánh từ tài liệu gốc (E)"
+                className={`nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10.5px] font-medium transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-45 ${
                   isSelected
-                    ? "border-border-default bg-surface-subtle text-text-primary hover:border-border-accent hover:text-accent-amber"
-                    : "border-border-hairline bg-surface-base text-text-secondary hover:border-border-accent hover:text-accent-amber"
+                    ? "border-border-default bg-surface-subtle text-text-primary hover:border-border-accent hover:text-accent-amber-text"
+                    : "border-border-default bg-surface-base text-text-secondary hover:border-border-accent hover:text-accent-amber-text"
                 }`}
               >
                 {isExpandingThisNode ? (
@@ -675,7 +675,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 aria-hidden="true"
               />
               <span
-                className={`font-mono text-[10px] font-medium uppercase tracking-[0.08em] ${kindStyle.eyebrowTextClass}`}
+                className={`shrink-0 whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.08em] ${kindStyle.eyebrowTextClass}`}
               >
                 {kindStyle.eyebrow}
               </span>
@@ -688,7 +688,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 <span
                   data-testid="node-cross-badge"
                   title="Nút có liên kết đối chiếu xuyên tài liệu"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent/60 bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.04em] text-accent-amber"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.04em] text-accent-amber-text"
                 >
                   <GitCompareArrows
                     className="h-2.5 w-2.5 shrink-0"
@@ -703,9 +703,9 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
             <div className="flex shrink-0 items-center gap-1">
               {quickEditControls}
               {isPinned ? (
-                <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber-text">
                   <Pin className="h-2.5 w-2.5" strokeWidth={1.6} aria-hidden="true" />
-                  Pinned
+                  Đã ghim
                 </span>
               ) : null}
               {hasChildren ? (
@@ -726,7 +726,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                   }
                   className={`nodrag nokey inline-flex min-h-[24px] min-w-[24px] items-center justify-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums transition-colors duration-100 ${
                     isCollapsed
-                      ? "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber-text hover:bg-accent-amber hover:text-text-on-accent"
                       : "border-border-default bg-surface-subtle text-text-secondary hover:border-border-strong hover:text-text-primary"
                   }`}
                 >
@@ -765,7 +765,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
             className="studio-scroll mt-1.5 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1"
           >
             {data.summary ? (
-              <p className="text-[12.5px] leading-[1.55] text-text-secondary">
+              <p className="text-[13px] leading-[1.55] text-text-secondary">
                 {data.summary}
               </p>
             ) : null}
@@ -775,7 +775,7 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 {data.keyPoints.map((point, idx) => (
                   <li
                     key={`${id}-kp-${idx}`}
-                    className="flex items-start gap-2 text-[12px] leading-[1.5] text-text-secondary"
+                    className="flex items-start gap-2 text-[13px] leading-[1.5] text-text-secondary"
                   >
                     <span
                       className={`mt-[7px] h-1 w-1 shrink-0 rounded-full ${kindStyle.dotClass}`}
@@ -833,14 +833,14 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                       onClick={(e) => handleAnchorClick(e, anchor)}
                       title={
                         meta
-                          ? `${meta.fullTooltip} (${Math.round(anchor.confidence * 100)}%)`
-                          : undefined
+                          ? `Mở đoạn gốc · ${meta.fullTooltip}`
+                          : `Mở đoạn gốc · ${formatUnitChip(format, anchor.unitIndex)}`
                       }
-                      aria-label={`Đối chiếu trích dẫn ${meta ? meta.fullTooltip : formatUnitChip(format, anchor.unitIndex)} (${Math.round(anchor.confidence * 100)}%)`}
+                      aria-label={`Mở đoạn gốc ${meta ? meta.fullTooltip : formatUnitChip(format, anchor.unitIndex)}`}
                       className={`nodrag nokey inline-flex min-h-[24px] max-w-[235px] items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10.5px] font-medium tabular-nums transition-colors duration-100 ${
                         isAnchorActive
                           ? "border-accent-amber bg-accent-amber text-text-on-accent"
-                          : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                          : "border-border-accent bg-accent-amber-soft text-accent-amber-text hover:bg-accent-amber hover:text-text-on-accent"
                       }`}
                     >
                       {meta?.accentHex ? (
@@ -890,8 +890,8 @@ function AtlasNodeComponent({ id, data }: NodeProps<AtlasFlowNode>) {
                 disabled={isStreamingAny}
                 onClick={handleExpandNode}
                 aria-label={`Đào sâu nhánh "${data.title}"`}
-                title="Đào sâu nhánh bằng AI (E)"
-                className="nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-text-primary transition-colors duration-100 hover:border-border-accent hover:text-accent-amber disabled:cursor-not-allowed disabled:opacity-45"
+                title="Đào sâu nhánh từ tài liệu gốc (E)"
+                className="nodrag nokey inline-flex min-h-[24px] items-center gap-1 rounded-[4px] border border-border-default bg-surface-subtle px-2 py-0.5 font-mono text-[10.5px] font-medium text-text-primary transition-colors duration-100 hover:border-border-accent hover:text-accent-amber-text disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isExpandingThisNode ? (
                   <Loader2

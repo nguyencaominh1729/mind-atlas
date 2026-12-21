@@ -138,18 +138,18 @@ export function ByokSettingsModal() {
       {/* Modal Header */}
       <div className="flex items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
         <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-accent bg-accent-amber-soft text-accent-amber">
+          <span className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-accent bg-accent-amber-soft text-accent-amber-text">
             <KeyRound className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </span>
           <div>
             <h1
               id={titleId}
-              className="text-[15px] font-semibold leading-[1.3] tracking-[-0.015em] text-text-primary"
+              className="text-[15.5px] font-semibold leading-[1.3] tracking-[-0.015em] text-text-primary"
             >
-              Cài đặt Gemini API Key (BYOK)
+              Hạn mức &amp; Gemini API Key cá nhân
             </h1>
-            <p className="font-mono text-[10.5px] text-text-tertiary">
-              Model mặc định: gemini-3.5-flash-lite · Structured NDJSON
+            <p className="text-[12px] text-text-tertiary">
+              Dùng miễn phí hằng ngày hoặc nhập khóa cá nhân để không giới hạn
             </p>
           </div>
         </div>
@@ -213,9 +213,9 @@ export function ByokSettingsModal() {
         </div>
 
         {!hasByokKey && freeTrialQuota?.freeTrialEnabled ? (
-          <div className="rounded-[6px] border border-border-accent bg-accent-amber-soft px-3 py-2 text-[12px] leading-[1.5] text-text-secondary">
+          <div className="rounded-[6px] border border-border-accent bg-accent-amber-soft px-3 py-2.5 text-[13px] leading-[1.55] text-text-secondary">
             Nhập Gemini API Key cá nhân (<strong className="font-medium text-text-primary">BYOK</strong>) để bỏ giới hạn lượt/ngày và phân tích đầy đủ tới{" "}
-            <span className="font-mono text-[11px] text-accent-amber">100 trang PDF / 80 slide PPTX</span>.
+            <span className="font-mono text-[12px] font-medium text-accent-amber-text">100 trang PDF / 80 slide PPTX</span>.
           </div>
         ) : null}
 
@@ -265,7 +265,7 @@ export function ByokSettingsModal() {
           </div>
 
           {/* Privacy & Architecture Notice */}
-          <div className="flex items-start gap-2 rounded-[6px] border border-border-hairline bg-surface-base px-3 py-2.5 text-[12px] leading-[1.5] text-text-secondary">
+          <div className="flex items-start gap-2 rounded-[6px] border border-border-hairline bg-surface-base px-3 py-2.5 text-[13px] leading-[1.55] text-text-secondary">
             <ShieldCheck
               className="mt-0.5 h-4 w-4 shrink-0 text-status-success"
               strokeWidth={1.5}

@@ -145,7 +145,7 @@ function PdfPageStage({
             <span
               data-testid="pdf-page-ocr-badge"
               title="Trang đã được nhận diện chữ (OCR) bằng Gemini Vision"
-              className="rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase leading-none tracking-[0.08em] text-accent-amber"
+              className="rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase leading-none tracking-[0.08em] text-accent-amber-text"
             >
               OCR
             </span>
@@ -233,6 +233,7 @@ export function PdfViewer({
 }: PdfViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const ignoreObserverUntilRef = useRef<number>(0);
   const [pdfState, setPdfState] = useState<{
     blob: Blob | null;
     doc: PDFDocumentProxy | null;
@@ -296,6 +297,7 @@ export function PdfViewer({
     if (!container || typeof ResizeObserver === "undefined") return;
 
     const updateWidth = () => {
+      if (container.clientWidth <= 0) return;
       setContainerWidth(Math.max(260, container.clientWidth - 36));
     };
     updateWidth();
@@ -336,7 +338,7 @@ export function PdfViewer({
               primaryUnit = unitIdx;
             }
           }
-          if (primaryUnit > 0) {
+          if (primaryUnit > 0 && Date.now() >= ignoreObserverUntilRef.current) {
             onVisibleUnitChange(primaryUnit);
           }
         }
@@ -358,37 +360,58 @@ export function PdfViewer({
   // Scroll smoothly to target page when user navigates via page scrubber
   useEffect(() => {
     if (scrollRequestNonce === 0) return;
+    ignoreObserverUntilRef.current = Date.now() + 600;
     const container = scrollContainerRef.current;
     const target = pageElementsRef.current.get(activeUnitIndex);
     if (!container || !target) return;
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    container.scrollTo({
-      top: Math.max(0, target.offsetTop - 16),
-      behavior: reducedMotion ? "auto" : "smooth",
+    const raf = window.requestAnimationFrame(() => {
+      if (container.clientHeight <= 0) return;
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      container.scrollTo({
+        top: Math.max(0, target.offsetTop - 16),
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
     });
+    return () => window.cancelAnimationFrame(raf);
   }, [activeUnitIndex, scrollRequestNonce]);
 
   // Scroll smoothly to exact anchor y-position when Locate & Highlight fires
   useEffect(() => {
     if (!activeAnchor || activeAnchor.unitKind !== "pdf-page") return;
+    ignoreObserverUntilRef.current = Date.now() + 650;
     const container = scrollContainerRef.current;
     const target = pageElementsRef.current.get(activeAnchor.unitIndex);
     if (!container || !target) return;
 
-    const firstRect = activeAnchor.rects[0];
-    const yRatio = firstRect ? firstRect.y : 0;
-    const targetTop =
-      target.offsetTop +
-      yRatio * target.clientHeight -
-      container.clientHeight * 0.28;
+    const scrollToAnchor = (instant: boolean) => {
+      if (container.clientHeight <= 0) return;
+      const firstRect = activeAnchor.rects[0];
+      const yRatio = firstRect ? firstRect.y : 0;
+      const targetTop =
+        target.offsetTop +
+        yRatio * target.clientHeight -
+        container.clientHeight * 0.28;
+      const reducedMotion =
+        instant || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      container.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    };
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    container.scrollTo({
-      top: Math.max(0, targetTop),
-      behavior: reducedMotion ? "auto" : "smooth",
+    const raf1 = window.requestAnimationFrame(() => {
+      scrollToAnchor(false);
     });
-  }, [activeAnchor, anchorPulseNonce]);
+    const timer = window.setTimeout(() => {
+      scrollToAnchor(true);
+    }, 180);
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.clearTimeout(timer);
+    };
+  }, [activeAnchor, anchorPulseNonce, containerWidth, zoom]);
 
   const renderSet = useMemo(() => {
     const allowed = new Set<number>();

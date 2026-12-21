@@ -25,25 +25,25 @@ const KIND_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: "section",
-    label: "Section",
-    dotClass: "bg-[#C8C4BA]",
-    activeClass: "border-[#C8C4BA]/70 bg-surface-subtle text-[#F2F1EE]",
+    label: "Phần",
+    dotClass: "bg-accent-stone",
+    activeClass: "border-accent-stone/70 bg-surface-subtle text-text-primary",
   },
   {
     value: "concept",
-    label: "Concept",
+    label: "Khái niệm",
     dotClass: "bg-accent-sand",
     activeClass: "border-accent-sand/70 bg-surface-subtle text-accent-sand",
   },
   {
     value: "evidence",
-    label: "Evidence",
+    label: "Bằng chứng",
     dotClass: "bg-accent-sage",
     activeClass: "border-accent-sage/70 bg-surface-subtle text-accent-sage",
   },
   {
     value: "question",
-    label: "Question",
+    label: "Câu hỏi",
     dotClass: "bg-accent-terracotta",
     activeClass: "border-accent-terracotta/70 bg-surface-subtle text-accent-terracotta",
   },
@@ -169,8 +169,8 @@ export function AtlasNodeEditor({
     >
       {/* Header + Kind Picker */}
       <div className="flex items-center justify-between gap-2 border-b border-border-hairline pb-2">
-        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-accent-amber">
-          Chỉnh sửa nút
+        <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-accent-amber-text">
+          Chỉnh sửa thẻ
         </span>
         <button
           type="button"
@@ -191,9 +191,9 @@ export function AtlasNodeEditor({
           Loại nút
         </span>
         {data.kind === "root" && isSoleRoot ? (
-          <div className="inline-flex items-center gap-1.5 rounded-[5px] border border-border-accent bg-accent-amber-soft px-2 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-accent-amber">
+          <div className="inline-flex items-center gap-1.5 rounded-[5px] border border-border-accent bg-accent-amber-soft px-2 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-accent-amber-text">
             <Lock className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-            <span>ROOT (nút gốc duy nhất)</span>
+            <span>TÀI LIỆU (nút gốc duy nhất)</span>
           </div>
         ) : (
           <div
@@ -270,7 +270,7 @@ export function AtlasNodeEditor({
           value={summary}
           onChange={(e) => setSummary(e.target.value)}
           placeholder="Tóm tắt ngắn gọn 1–3 câu…"
-          className="nodrag nokey studio-scroll w-full resize-y rounded-[6px] border border-border-default bg-surface-base px-2.5 py-1.5 text-[12.5px] leading-[1.5] text-text-primary placeholder:text-text-disabled focus:border-accent-amber focus:outline-none"
+          className="nodrag nokey studio-scroll w-full resize-y rounded-[6px] border border-border-default bg-surface-base px-2.5 py-1.5 text-[13px] leading-[1.5] text-text-primary placeholder:text-text-disabled focus:border-accent-amber focus:outline-none"
         />
       </div>
 
@@ -294,7 +294,7 @@ export function AtlasNodeEditor({
           value={keyPointsText}
           onChange={(e) => setKeyPointsText(e.target.value)}
           placeholder="Mỗi dòng là một gạch đầu dòng…"
-          className="nodrag nokey studio-scroll w-full resize-y rounded-[6px] border border-border-default bg-surface-base px-2.5 py-1.5 text-[12px] leading-[1.45] text-text-secondary placeholder:text-text-disabled focus:border-accent-amber focus:outline-none"
+          className="nodrag nokey studio-scroll w-full resize-y rounded-[6px] border border-border-default bg-surface-base px-2.5 py-1.5 text-[13px] leading-[1.45] text-text-secondary placeholder:text-text-disabled focus:border-accent-amber focus:outline-none"
         />
       </div>
 

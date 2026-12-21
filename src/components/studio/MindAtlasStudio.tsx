@@ -7,8 +7,13 @@ import { usePanelRef } from "react-resizable-panels";
 import { ByokSettingsModal } from "@/components/studio/ByokSettingsModal";
 import { CommandPalette } from "@/components/studio/CommandPalette";
 import { CrossAtlasModal } from "@/components/studio/CrossAtlasModal";
+import {
+  OnboardingBanner,
+  OnboardingGuide,
+} from "@/components/studio/OnboardingGuide";
 import { SplitWorkspace } from "@/components/studio/SplitWorkspace";
 import { TopBar } from "@/components/studio/TopBar";
+import { isStudioTheme, THEME_STORAGE_KEY } from "@/lib/ui/theme";
 import { useAtlasStore } from "@/store/useAtlasStore";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -44,6 +49,9 @@ export default function MindAtlasStudio() {
   const setCommandPaletteOpen = useAtlasStore((s) => s.setCommandPaletteOpen);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
   const setCrossAtlasModalOpen = useAtlasStore((s) => s.setCrossAtlasModalOpen);
+  const setOnboardingModalOpen = useAtlasStore((s) => s.setOnboardingModalOpen);
+  const setTheme = useAtlasStore((s) => s.setTheme);
+  const setCompactActivePane = useAtlasStore((s) => s.setCompactActivePane);
   const setEditingNodeId = useAtlasStore((s) => s.setEditingNodeId);
   const selectEdge = useAtlasStore((s) => s.selectEdge);
   const undoGraph = useAtlasStore((s) => s.undoGraph);
@@ -61,9 +69,26 @@ export default function MindAtlasStudio() {
     void hydrateWorkspace();
   }, [hydrateWorkspace]);
 
+  // Sync light/dark theme changes across tabs via storage events (Modern Web Guidance)
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY) return;
+      if (isStudioTheme(event.newValue)) {
+        setTheme(event.newValue);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [setTheme]);
+
   const toggleReaderPane = useCallback(() => {
     const panel = readerPanelRef.current;
-    if (!panel) return;
+    if (!panel) {
+      // Compact viewport (< 1024px): toggle between Tài liệu gốc & Bản đồ tri thức
+      const current = useAtlasStore.getState().compactActivePane;
+      setCompactActivePane(current === "reader" ? "atlas" : "reader");
+      return;
+    }
     if (panel.isCollapsed()) {
       panel.expand();
       setIsReaderCollapsed(false);
@@ -71,7 +96,7 @@ export default function MindAtlasStudio() {
       panel.collapse();
       setIsReaderCollapsed(true);
     }
-  }, [readerPanelRef]);
+  }, [readerPanelRef, setCompactActivePane]);
 
   const triggerImportJson = useCallback(() => {
     importInputRef.current?.click();
@@ -88,6 +113,9 @@ export default function MindAtlasStudio() {
         }
         if (state.crossAtlasModalOpen) {
           setCrossAtlasModalOpen(false);
+        }
+        if (state.onboardingModalOpen) {
+          setOnboardingModalOpen(false);
         }
         setCommandPaletteOpen(!state.commandPaletteOpen);
         return;
@@ -149,6 +177,7 @@ export default function MindAtlasStudio() {
     setCommandPaletteOpen,
     setByokModalOpen,
     setCrossAtlasModalOpen,
+    setOnboardingModalOpen,
     setEditingNodeId,
     selectEdge,
     undoGraph,
@@ -164,6 +193,8 @@ export default function MindAtlasStudio() {
           onTriggerImport={triggerImportJson}
         />
 
+        <OnboardingBanner />
+
         <SplitWorkspace
           readerPanelRef={readerPanelRef}
           onReaderCollapsedChange={setIsReaderCollapsed}
@@ -171,6 +202,7 @@ export default function MindAtlasStudio() {
 
         <ByokSettingsModal />
         <CrossAtlasModal />
+        <OnboardingGuide />
         <CommandPalette
           onToggleReader={toggleReaderPane}
           onTriggerImport={triggerImportJson}
@@ -201,7 +233,7 @@ export default function MindAtlasStudio() {
         >
           {notice ? (
             <div
-              className={`pointer-events-auto flex items-start gap-2.5 rounded-[8px] border px-3.5 py-2.5 text-[12.5px] leading-[1.45] ${
+              className={`pointer-events-auto flex items-start gap-2.5 rounded-[8px] border px-3.5 py-2.5 text-[13px] leading-[1.45] shadow-[var(--shadow-overlay)] ${
                 notice.kind === "error"
                   ? "border-status-danger/60 bg-surface-overlay text-text-primary"
                   : notice.kind === "warning"

@@ -105,7 +105,7 @@ function measureNormalizedRangeRects(
 
 const KIND_DOT_CLASS: Record<AtlasNodeKind, string> = {
   root: "bg-accent-amber",
-  section: "bg-[#C8C4BA]",
+  section: "bg-accent-stone",
   concept: "bg-accent-sand",
   evidence: "bg-accent-sage",
   question: "bg-accent-terracotta",
@@ -454,10 +454,10 @@ export function SourceReaderPane() {
             />
           )}
           <span className="truncate font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-text-secondary">
-            {readerDocument ? readerDocument.format.toUpperCase() : "SOURCE READER"}
+            {readerDocument ? readerDocument.format.toUpperCase() : "TÀI LIỆU GỐC"}
           </span>
           {isCrossWorkspace ? (
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-accent-amber-text">
               <GitCompareArrows
                 className="h-2.5 w-2.5"
                 strokeWidth={1.6}
@@ -466,8 +466,8 @@ export function SourceReaderPane() {
               {crossSourceDocuments.length} nguồn
             </span>
           ) : isDemoMode ? (
-            <span className="shrink-0 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-accent-amber">
-              Demo · 0 API
+            <span className="shrink-0 whitespace-nowrap rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-accent-amber-text">
+              Tài liệu mẫu
             </span>
           ) : null}
         </div>
@@ -567,11 +567,11 @@ export function SourceReaderPane() {
                 <button
                   type="button"
                   onClick={clearActiveAnchor}
-                  aria-label="Xóa vùng đánh dấu trích dẫn"
-                  className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 font-mono text-[10px] font-medium text-accent-amber transition-colors hover:bg-accent-amber hover:text-text-on-accent"
+                  aria-label="Bỏ đánh dấu đoạn trích dẫn"
+                  className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 font-mono text-[10px] font-medium text-accent-amber-text transition-colors hover:bg-accent-amber hover:text-text-on-accent"
                 >
                   <Eraser className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-                  Clear
+                  Bỏ chọn
                 </button>
               </>
             ) : null}
@@ -755,7 +755,7 @@ export function SourceReaderPane() {
           <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-text-tertiary tabular-nums">
             <Compass className="h-3 w-3 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
             <span>
-              {linkedNodesOnUnit.length} nút · {currentUnitLabel}
+              {linkedNodesOnUnit.length} thẻ · {currentUnitLabel}
             </span>
           </span>
 
@@ -769,11 +769,11 @@ export function SourceReaderPane() {
                   data-testid="reader-linked-node-chip"
                   data-node-id={node.id}
                   onClick={() => focusNodeInCanvas(node.id, anchor)}
-                  title={`Focus in Canvas: ${node.data.title}`}
-                  aria-label={`Tập trung vào nút "${node.data.title}" trên Knowledge Canvas`}
-                  className={`inline-flex min-h-[24px] max-w-[205px] items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-[11px] font-medium transition-colors duration-100 ${
+                  title={`Xem trên bản đồ: ${node.data.title}`}
+                  aria-label={`Xem thẻ "${node.data.title}" trên bản đồ tri thức`}
+                  className={`inline-flex min-h-[26px] max-w-[210px] items-center gap-1.5 rounded-[5px] border px-2 py-0.5 text-[12px] font-medium transition-colors duration-100 ${
                     isSelected
-                      ? "border-border-accent bg-accent-amber-soft text-accent-amber"
+                      ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
                       : "border-border-default bg-surface-base text-text-secondary hover:border-border-accent hover:text-text-primary"
                   }`}
                 >
@@ -815,7 +815,7 @@ export function SourceReaderPane() {
               // Keep browser selection alive until click handler executes
               e.preventDefault();
             }}
-            className="absolute z-30 flex items-center gap-1.5 rounded-[8px] border border-border-accent bg-surface-overlay px-2 py-1 shadow-[0_12px_28px_rgba(0,0,0,0.55)]"
+            className="absolute z-30 flex items-center gap-1.5 rounded-[8px] border border-border-accent bg-surface-overlay px-2 py-1 shadow-[var(--shadow-overlay)]"
           >
             <span className="font-mono text-[10px] font-medium tabular-nums text-text-tertiary">
               {readerDocument.format === "pptx"

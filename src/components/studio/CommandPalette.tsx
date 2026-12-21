@@ -12,11 +12,13 @@ import {
   GitBranchPlus,
   GitCompareArrows,
   GraduationCap,
+  HelpCircle,
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
   Layers,
   Maximize2,
+  Moon,
   Network,
   PanelLeft,
   PenTool,
@@ -27,6 +29,7 @@ import {
   Redo2,
   ScanText,
   Search,
+  Sun,
   Trash2,
   Undo2,
   Upload,
@@ -66,6 +69,8 @@ type PaletteAction =
   | { type: "edit-node"; nodeId: string }
   | { type: "delete-node"; nodeId: string }
   | { type: "toggle-reader" }
+  | { type: "toggle-theme" }
+  | { type: "onboarding" }
   | { type: "tab"; tab: "canvas" | "outline" | "bench" }
   | { type: "byok" }
   | { type: "cross-atlas" }
@@ -104,6 +109,8 @@ interface PaletteItem {
     | "delete-node"
     | "zoom"
     | "reader"
+    | "theme"
+    | "help"
     | "canvas"
     | "outline"
     | "bench"
@@ -121,23 +128,23 @@ interface PaletteItem {
 
 const KIND_DOT_CLASS: Record<AtlasNodeKind, string> = {
   root: "bg-accent-amber",
-  section: "bg-[#C8C4BA]",
+  section: "bg-accent-stone",
   concept: "bg-accent-sand",
   evidence: "bg-accent-sage",
   question: "bg-accent-terracotta",
 };
 
 const KIND_LABEL: Record<AtlasNodeKind, string> = {
-  root: "ROOT",
-  section: "SECTION",
-  concept: "CONCEPT",
-  evidence: "EVIDENCE",
-  question: "QUESTION",
+  root: "TÀI LIỆU",
+  section: "PHẦN",
+  concept: "KHÁI NIỆM",
+  evidence: "BẰNG CHỨNG",
+  question: "CÂU HỎI",
 };
 
 const GROUP_LABELS: Record<PaletteGroup, string> = {
-  nodes: "Nút tri thức",
-  documents: "Tài liệu & Instant Demo",
+  nodes: "Thẻ tri thức",
+  documents: "Tài liệu & Mẫu",
   actions: "Lệnh nhanh Studio",
 };
 
@@ -169,6 +176,7 @@ export function CommandPalette({
   const ocrStatus = useAtlasStore((s) => s.ocrState.status);
   const canUndo = useAtlasStore((s) => s.graphHistory.past.length > 0);
   const canRedo = useAtlasStore((s) => s.graphHistory.future.length > 0);
+  const theme = useAtlasStore((s) => s.theme);
 
   const focusNodeInCanvas = useAtlasStore((s) => s.focusNodeInCanvas);
   const jumpToUnit = useAtlasStore((s) => s.jumpToUnit);
@@ -188,6 +196,8 @@ export function CommandPalette({
   const setRightPaneTab = useAtlasStore((s) => s.setRightPaneTab);
   const setByokModalOpen = useAtlasStore((s) => s.setByokModalOpen);
   const setCrossAtlasModalOpen = useAtlasStore((s) => s.setCrossAtlasModalOpen);
+  const setOnboardingModalOpen = useAtlasStore((s) => s.setOnboardingModalOpen);
+  const toggleTheme = useAtlasStore((s) => s.toggleTheme);
   const exportWorkspaceJson = useAtlasStore((s) => s.exportWorkspaceJson);
   const exportWorkspaceMarkdown = useAtlasStore((s) => s.exportWorkspaceMarkdown);
   const exportWorkspacePng = useAtlasStore((s) => s.exportWorkspacePng);
@@ -382,9 +392,9 @@ export function CommandPalette({
       (tier: ZoomTier) => ({
         id: `cmd:zoom-${tier}`,
         group: "actions",
-        title: `Chuyển Zoom Tier: ${ZOOM_TIER_META[tier].label}`,
+        title: `Chuyển mức hiển thị: ${ZOOM_TIER_META[tier].label}`,
         subtitle: ZOOM_TIER_META[tier].description,
-        meta: ZOOM_TIER_META[tier].code,
+        meta: ZOOM_TIER_META[tier].rangeLabel,
         keywords: `zoom tier semantic ${tier} ${ZOOM_TIER_META[tier].label} ${ZOOM_TIER_META[tier].description}`,
         icon: "zoom",
         disabled: !hasGraphNodes,
@@ -398,11 +408,33 @@ export function CommandPalette({
 
     const actionItems: PaletteItem[] = [
       {
+        id: "cmd:toggle-theme",
+        group: "actions",
+        title: "Chuyển giao diện Sáng / Tối",
+        subtitle:
+          theme === "dark"
+            ? "Đang dùng Archival Dark — bấm để chuyển sang Warm Paper Sáng"
+            : "Đang dùng Warm Paper Sáng — bấm để chuyển sang Archival Dark Tối",
+        meta: theme === "dark" ? "Đang tối" : "Đang sáng",
+        keywords: "theme giao dien sang toi light dark mode warm paper archival charcoal",
+        icon: "theme",
+        action: { type: "toggle-theme" },
+      },
+      {
+        id: "cmd:onboarding",
+        group: "actions",
+        title: "Mở hướng dẫn nhanh (4 bước)",
+        subtitle: "Xem lại hướng dẫn tải tài liệu, tạo bản đồ, đối chiếu và xuất file",
+        keywords: "huong dan onboarding tro giup help 4 buoc bat dau",
+        icon: "help",
+        action: { type: "onboarding" },
+      },
+      {
         id: "cmd:undo",
         group: "actions",
-        title: "Hoàn tác thao tác đồ thị (Undo)",
+        title: "Hoàn tác thao tác bản đồ (Undo)",
         subtitle: canUndo
-          ? "Khôi phục trạng thái đồ thị trước thao tác vừa thực hiện"
+          ? "Khôi phục trạng thái bản đồ trước thao tác vừa thực hiện"
           : "Chưa có thao tác nào trong lịch sử hoàn tác",
         shortcut: "Ctrl+Z",
         keywords: "undo hoan tac quay lai lich su ctrl z",
@@ -413,9 +445,9 @@ export function CommandPalette({
       {
         id: "cmd:redo",
         group: "actions",
-        title: "Làm lại thao tác đồ thị (Redo)",
+        title: "Làm lại thao tác bản đồ (Redo)",
         subtitle: canRedo
-          ? "Áp dụng lại thao tác vừa hoàn tác trên đồ thị"
+          ? "Áp dụng lại thao tác vừa hoàn tác trên bản đồ"
           : "Chưa có thao tác nào để làm lại",
         shortcut: "Ctrl+Y",
         keywords: "redo lam lai tien toi lich su ctrl y shift z",
@@ -426,11 +458,11 @@ export function CommandPalette({
       {
         id: "cmd:add-node",
         group: "actions",
-        title: "Thêm nút tri thức mới",
+        title: "Thêm thẻ tri thức mới",
         subtitle: selectedNode
-          ? `Tạo nút con thủ công nối từ "${selectedNode.data.title}"`
-          : "Tạo nút thủ công mới gắn vào bản đồ hiện tại",
-        keywords: "them nut moi add node tao thu cong manual",
+          ? `Tạo thẻ con thủ công nối từ "${selectedNode.data.title}"`
+          : "Tạo thẻ thủ công mới gắn vào bản đồ hiện tại",
+        keywords: "them nut the moi add node tao thu cong manual",
         icon: "add-node",
         disabled: !hasGraphNodes || isStreaming,
         action: { type: "add-node" },
@@ -439,10 +471,10 @@ export function CommandPalette({
         id: "cmd:edit-node",
         group: "actions",
         title: selectedNode
-          ? `Sửa nút đang chọn: ${selectedNode.data.title}`
-          : "Sửa nút đang chọn",
-        subtitle: "Chỉnh sửa tiêu đề, tóm tắt, loại nút, key points và tags",
-        keywords: "sua nut edit node chinh sua tieu de tom tat",
+          ? `Sửa thẻ đang chọn: ${selectedNode.data.title}`
+          : "Sửa thẻ đang chọn",
+        subtitle: "Chỉnh sửa tiêu đề, tóm tắt, loại thẻ, ý chính và từ khóa",
+        keywords: "sua nut the edit node chinh sua tieu de tom tat",
         icon: "edit-node",
         disabled: !selectedNode || isStreaming,
         action: { type: "edit-node", nodeId: selectedNode?.id ?? "" },
@@ -451,13 +483,13 @@ export function CommandPalette({
         id: "cmd:delete-node",
         group: "actions",
         title: selectedNode
-          ? `Xóa nút đang chọn: ${selectedNode.data.title}`
-          : "Xóa nút đang chọn",
+          ? `Xóa thẻ đang chọn: ${selectedNode.data.title}`
+          : "Xóa thẻ đang chọn",
         subtitle: isSelectedSoleRoot
-          ? "Không thể xóa nút gốc (Root) duy nhất của bản đồ"
-          : "Xóa nút và toàn bộ cạnh liên kết tới nút này (có thể Ctrl+Z)",
+          ? "Không thể xóa thẻ gốc duy nhất của bản đồ"
+          : "Xóa thẻ và toàn bộ liên kết tới thẻ này (có thể Ctrl+Z)",
         shortcut: "Del",
-        keywords: "xoa nut delete remove node",
+        keywords: "xoa nut the delete remove node",
         icon: "delete-node",
         disabled: !selectedNode || isSelectedSoleRoot || isStreaming,
         action: { type: "delete-node", nodeId: selectedNode?.id ?? "" },
@@ -465,10 +497,9 @@ export function CommandPalette({
       {
         id: "cmd:cross-atlas",
         group: "actions",
-        title: "Tạo Cross-Atlas đa tài liệu",
-        subtitle: "Đối chiếu 2–4 tài liệu nguồn, phát hiện luận điểm củng cố & mâu thuẫn xuyên tài liệu",
-        meta: "V2.0",
-        keywords: "cross atlas cross-atlas tao da tai lieu multi document doi chieu so sanh",
+        title: "Đối chiếu nhiều file (Cross-Atlas)",
+        subtitle: "So sánh 2–4 tài liệu nguồn, phát hiện luận điểm củng cố & đối lập xuyên tài liệu",
+        keywords: "cross atlas cross-atlas tao da tai lieu multi document doi chieu so sanh nhieu file",
         icon: "cross-atlas",
         disabled: isStreaming,
         action: { type: "cross-atlas" },
@@ -476,9 +507,9 @@ export function CommandPalette({
       {
         id: "cmd:generate",
         group: "actions",
-        title: synthesisStatus === "error" ? "Retry Atlas (Thử tổng hợp lại)" : "Generate Atlas",
-        subtitle: "Phát trực tiếp đồ thị tri thức từ tài liệu đang mở",
-        keywords: "generate retry atlas tong hop ai",
+        title: synthesisStatus === "error" ? "Thử tạo lại bản đồ" : "Tạo bản đồ tri thức",
+        subtitle: "Tự động trích xuất luận điểm & trích dẫn từ tài liệu đang mở",
+        keywords: "generate retry atlas tao ban do tong hop ai",
         icon: "generate",
         disabled: !hasUnits || isStreaming,
         action: { type: "generate" },
@@ -486,7 +517,7 @@ export function CommandPalette({
       {
         id: "cmd:ocr-pdf",
         group: "actions",
-        title: "OCR trang PDF scan",
+        title: "Nhận diện chữ trang PDF scan (OCR)",
         subtitle:
           activeDocument?.format === "pdf" && activeBlob
             ? scannedPageCount > 0
@@ -507,13 +538,13 @@ export function CommandPalette({
         id: "cmd:expand",
         group: "actions",
         title: selectedNode
-          ? `Đào sâu nút đang chọn: ${selectedNode.data.title}`
-          : "Đào sâu nút đang chọn (Expand)",
+          ? `Đào sâu nhánh: ${selectedNode.data.title}`
+          : "Đào sâu nhánh đang chọn",
         subtitle: selectedNode
-          ? "Mở rộng thêm các nút con concept / evidence / question từ trang nguồn"
-          : "Hãy chọn 1 nút trên Canvas trước khi đào sâu",
+          ? "Phân tích sâu thêm khái niệm, bằng chứng và câu hỏi từ tài liệu gốc"
+          : "Hãy chọn 1 thẻ trên bản đồ trước khi đào sâu",
         shortcut: "E",
-        keywords: "dao sau expand deep drilldown mo rong nut",
+        keywords: "dao sau nhanh expand deep drilldown mo rong nut",
         icon: "expand",
         disabled: !selectedNode || isStreaming,
         action: { type: "expand", nodeId: selectedNode?.id ?? "" },
@@ -521,10 +552,10 @@ export function CommandPalette({
       {
         id: "cmd:fit-view",
         group: "actions",
-        title: "Fit View toàn đồ thị",
-        subtitle: "Căn chỉnh khung nhìn vừa toàn bộ các nút đang hiển thị",
-        shortcut: "F",
-        keywords: "fit view vua khung can giua toan bo do thi 0",
+        title: "Vừa khung toàn bộ bản đồ",
+        subtitle: "Căn chỉnh khung nhìn vừa toàn bộ các thẻ đang hiển thị",
+        shortcut: "0",
+        keywords: "fit view vua khung can giua toan bo ban do 0",
         icon: "fit",
         disabled: !hasGraphNodes,
         action: { type: "fit" },
@@ -532,9 +563,9 @@ export function CommandPalette({
       {
         id: "cmd:relayout",
         group: "actions",
-        title: "Re-layout All (Reset ghim)",
-        subtitle: "Chạy lại ELK Auto-Layout và gỡ toàn bộ vị trí ghim thủ công",
-        keywords: "relayout re-layout all reset ghim elk bo cuc sap xep",
+        title: "Tự động sắp xếp lại bản đồ",
+        subtitle: "Chạy lại bố cục tự động và gỡ toàn bộ vị trí ghim thủ công",
+        keywords: "relayout re-layout all reset ghim elk bo cuc tu dong sap xep",
         icon: "relayout",
         disabled: !hasGraphNodes,
         action: { type: "relayout" },
@@ -543,18 +574,18 @@ export function CommandPalette({
       {
         id: "cmd:toggle-reader",
         group: "actions",
-        title: "Ẩn / hiện Source Reader",
-        subtitle: "Thu gọn hoặc mở rộng bảng trình đọc tài liệu nguồn bên trái",
+        title: "Ẩn / hiện Tài liệu gốc",
+        subtitle: "Thu gọn hoặc mở khung đọc tài liệu PDF/PowerPoint bên trái",
         shortcut: "[",
-        keywords: "an hien source reader trinh doc nguon toggle panel",
+        keywords: "an hien source reader trinh doc tai lieu goc nguon toggle panel",
         icon: "reader",
         action: { type: "toggle-reader" },
       },
       {
         id: "cmd:tab-canvas",
         group: "actions",
-        title: "Chuyển sang tab Canvas",
-        subtitle: "Xem Infinite Knowledge Canvas",
+        title: "Chuyển sang tab Bản đồ",
+        subtitle: "Xem không gian bản đồ tri thức trực quan",
         keywords: "tab canvas ban do tri thuc do thi",
         icon: "canvas",
         action: { type: "tab", tab: "canvas" },
@@ -562,8 +593,8 @@ export function CommandPalette({
       {
         id: "cmd:tab-outline",
         group: "actions",
-        title: "Chuyển sang tab Outline",
-        subtitle: "Xem dàn ý phân cấp và trích dẫn nguồn",
+        title: "Chuyển sang tab Dàn ý",
+        subtitle: "Xem dàn ý phân cấp và mở đoạn gốc theo từng mục",
         keywords: "tab outline dan y phan cap",
         icon: "outline",
         action: { type: "tab", tab: "outline" },
@@ -571,9 +602,10 @@ export function CommandPalette({
       {
         id: "cmd:tab-bench",
         group: "actions",
-        title: "Chuyển sang tab Anchor Bench",
-        subtitle: "Kiểm thử độ chính xác căn chỉnh tọa độ 0..1",
-        keywords: "tab anchor bench kiem thu toa do",
+        title: "Anchor Bench · Kiểm tra tọa độ (Dev)",
+        subtitle: "Công cụ debug kiểm tra độ chính xác căn chỉnh tọa độ trích dẫn 0..1",
+        meta: "DEV",
+        keywords: "tab anchor bench kiem tra toa do kiem thu debug dev",
         icon: "bench",
         action: { type: "tab", tab: "bench" },
       },
@@ -681,6 +713,7 @@ export function CommandPalette({
     synthesisStatus,
     canUndo,
     canRedo,
+    theme,
   ]);
 
   const executeItem = useCallback(
@@ -748,6 +781,12 @@ export function CommandPalette({
         case "toggle-reader":
           onToggleReader();
           break;
+        case "toggle-theme":
+          toggleTheme();
+          break;
+        case "onboarding":
+          setOnboardingModalOpen(true);
+          break;
         case "tab":
           setRightPaneTab(action.tab);
           break;
@@ -801,6 +840,8 @@ export function CommandPalette({
       deleteNode,
       setRightPaneTab,
       onToggleReader,
+      toggleTheme,
+      setOnboardingModalOpen,
       setByokModalOpen,
       setCrossAtlasModalOpen,
       exportWorkspaceJson,
@@ -935,6 +976,14 @@ export function CommandPalette({
         return <ZoomIn className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
       case "reader":
         return <PanelLeft className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
+      case "theme":
+        return theme === "dark" ? (
+          <Sun className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
+        ) : (
+          <Moon className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />
+        );
+      case "help":
+        return <HelpCircle className="h-3.5 w-3.5 shrink-0 text-accent-amber" strokeWidth={1.5} aria-hidden="true" />;
       case "canvas":
         return <Network className="h-3.5 w-3.5 shrink-0 text-text-secondary" strokeWidth={1.5} aria-hidden="true" />;
       case "outline":
@@ -952,7 +1001,7 @@ export function CommandPalette({
       case "md":
         return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent-sage" strokeWidth={1.5} aria-hidden="true" />;
       case "obsidian-canvas":
-        return <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-[#C8C4BA]" strokeWidth={1.5} aria-hidden="true" />;
+        return <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-accent-stone" strokeWidth={1.5} aria-hidden="true" />;
       case "anki":
         return <GraduationCap className="h-3.5 w-3.5 shrink-0 text-accent-terracotta" strokeWidth={1.5} aria-hidden="true" />;
       case "import":

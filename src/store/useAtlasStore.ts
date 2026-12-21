@@ -101,7 +101,22 @@ import {
   createDebouncedLayoutScheduler,
   LAYOUT_STREAM_DEBOUNCE_MS,
 } from "@/lib/layout/elk-layout";
-import { resolveZoomTier, type ZoomTier } from "@/lib/layout/semantic-zoom";
+import {
+  resolveEffectiveZoomTier,
+  resolveZoomTier,
+  type ZoomTier,
+  type ZoomTierMode,
+} from "@/lib/layout/semantic-zoom";
+import {
+  applyThemeToDocument,
+  DEFAULT_THEME,
+  persistTheme,
+  readOnboardingDismissed,
+  resolveInitialTheme,
+  toggleTheme as flipStudioTheme,
+  writeOnboardingDismissed,
+  type StudioTheme,
+} from "@/lib/ui/theme";
 import {
   collectHierarchyAncestors,
   computeVisibleGraph,
@@ -219,6 +234,7 @@ export interface GenerateAtlasOptions {
 }
 
 export type StudioRightTab = "canvas" | "outline" | "bench";
+export type CompactActivePane = "reader" | "atlas";
 
 export interface CanvasFocusTarget {
   nodeId: string;
@@ -254,7 +270,12 @@ interface AtlasStoreState {
   graphHasSavedViewport: boolean;
   layoutNonce: number;
   rightPaneTab: StudioRightTab;
+  compactActivePane: CompactActivePane;
   zoomTier: ZoomTier;
+  zoomTierMode: ZoomTierMode;
+  theme: StudioTheme;
+  onboardingModalOpen: boolean;
+  onboardingBannerVisible: boolean;
   canvasFocusTarget: CanvasFocusTarget | null;
   canvasCommand: CanvasCommand | null;
   parseState: ParseState;
@@ -298,7 +319,13 @@ interface AtlasStoreState {
     options?: { unitIndex?: number; anchor?: SourceAnchor },
   ) => Promise<void>;
   setRightPaneTab: (tab: StudioRightTab) => void;
+  setCompactActivePane: (pane: CompactActivePane) => void;
   syncZoomTier: (zoom: number, resetHysteresis?: boolean) => void;
+  setZoomTierMode: (mode: ZoomTierMode, currentZoom?: number) => void;
+  setTheme: (theme: StudioTheme) => void;
+  toggleTheme: () => void;
+  setOnboardingModalOpen: (open: boolean) => void;
+  dismissOnboardingBanner: () => void;
   requestCanvasFit: () => void;
   requestCanvasZoomTier: (tier: ZoomTier) => void;
   setActiveUnitIndex: (unitIndex: number) => void;
@@ -616,7 +643,12 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   graphHasSavedViewport: false,
   layoutNonce: 0,
   rightPaneTab: "canvas",
+  compactActivePane: "atlas",
   zoomTier: "meso",
+  zoomTierMode: "auto",
+  theme: DEFAULT_THEME,
+  onboardingModalOpen: false,
+  onboardingBannerVisible: false,
   canvasFocusTarget: null,
   canvasCommand: null,
   parseState: { status: "idle", abortController: null },
@@ -646,9 +678,14 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   hydrateWorkspace: async () => {
     const storedKey = getStoredGeminiApiKey();
     const storedLanguage = getStoredAtlasLanguage();
+    const initialTheme = resolveInitialTheme();
+    applyThemeToDocument(initialTheme);
+    const onboardingDismissed = readOnboardingDismissed();
 
     set({
       isHydrating: true,
+      theme: initialTheme,
+      onboardingBannerVisible: !onboardingDismissed,
       atlasLanguage: storedLanguage,
       hasByokKey: Boolean(storedKey),
       maskedByokKey: maskApiKey(storedKey),
@@ -702,7 +739,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           ...deriveSubtreeMeta(normalizedDemoGraph),
           isDemoMode: true,
           graphHasSavedViewport: hasSavedViewport,
-          zoomTier: resolveZoomTier(normalizedDemoGraph.viewport.zoom),
+          zoomTier: resolveEffectiveZoomTier(
+            normalizedDemoGraph.viewport.zoom,
+            get().zoomTierMode,
+          ),
           activeUnitIndex: demo.units[0]?.unitIndex ?? 1,
           activeAnchor: null,
           selectedNodeId: normalizedDemoGraph.nodes[0]?.id ?? null,
@@ -737,8 +777,11 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         isDemoMode: false,
         graphHasSavedViewport: Boolean(normalizedRestoredGraph),
         zoomTier: normalizedRestoredGraph
-          ? resolveZoomTier(normalizedRestoredGraph.viewport.zoom)
-          : "meso",
+          ? resolveEffectiveZoomTier(
+              normalizedRestoredGraph.viewport.zoom,
+              get().zoomTierMode,
+            )
+          : resolveEffectiveZoomTier(0.8, get().zoomTierMode),
         activeUnitIndex: firstUnit,
         activeAnchor: null,
         selectedNodeId: normalizedRestoredGraph?.nodes[0]?.id ?? null,
@@ -804,7 +847,10 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       isDemoMode: true,
       graphHasSavedViewport: hasSavedViewport,
       layoutNonce: hasSavedViewport ? state.layoutNonce : state.layoutNonce + 1,
-      zoomTier: resolveZoomTier(normalizedDemoGraph.viewport.zoom),
+      zoomTier: resolveEffectiveZoomTier(
+        normalizedDemoGraph.viewport.zoom,
+        state.zoomTierMode,
+      ),
       softLimitPrompt: null,
       parseState: { status: "idle", abortController: null },
       ocrState: buildIdleOcrState(demo.document.id),
@@ -899,8 +945,11 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           isDemoMode: false,
           graphHasSavedViewport: Boolean(normalizedExistingGraph),
           zoomTier: normalizedExistingGraph
-            ? resolveZoomTier(normalizedExistingGraph.viewport.zoom)
-            : "meso",
+            ? resolveEffectiveZoomTier(
+                normalizedExistingGraph.viewport.zoom,
+                get().zoomTierMode,
+              )
+            : resolveEffectiveZoomTier(0.8, get().zoomTierMode),
           activeUnitIndex: units[0]?.unitIndex ?? 1,
           activeAnchor: null,
           selectedNodeId: normalizedExistingGraph?.nodes[0]?.id ?? null,
@@ -1062,8 +1111,11 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         isDemoMode: false,
         graphHasSavedViewport: Boolean(normalizedExistingGraph),
         zoomTier: normalizedExistingGraph
-          ? resolveZoomTier(normalizedExistingGraph.viewport.zoom)
-          : "meso",
+          ? resolveEffectiveZoomTier(
+              normalizedExistingGraph.viewport.zoom,
+              get().zoomTierMode,
+            )
+          : resolveEffectiveZoomTier(0.8, get().zoomTierMode),
         activeUnitIndex: firstUnitIndex,
         activeAnchor: null,
         selectedNodeId: normalizedExistingGraph?.nodes[0]?.id ?? null,
@@ -1191,7 +1243,12 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ...deriveSubtreeMeta(normalizedGraph),
         isDemoMode: false,
         graphHasSavedViewport: Boolean(normalizedGraph),
-        zoomTier: normalizedGraph ? resolveZoomTier(normalizedGraph.viewport.zoom) : "meso",
+        zoomTier: normalizedGraph
+          ? resolveEffectiveZoomTier(
+              normalizedGraph.viewport.zoom,
+              state.zoomTierMode,
+            )
+          : resolveEffectiveZoomTier(0.8, state.zoomTierMode),
         activeUnitIndex: units[0]?.unitIndex ?? 1,
         navigationNonce: state.navigationNonce + 1,
         activeAnchor: null,
@@ -1271,8 +1328,11 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             isDemoMode: false,
             graphHasSavedViewport: Boolean(normalizedNextGraph),
             zoomTier: normalizedNextGraph
-              ? resolveZoomTier(normalizedNextGraph.viewport.zoom)
-              : "meso",
+              ? resolveEffectiveZoomTier(
+                  normalizedNextGraph.viewport.zoom,
+                  get().zoomTierMode,
+                )
+              : resolveEffectiveZoomTier(0.8, get().zoomTierMode),
             activeUnitIndex: units[0]?.unitIndex ?? 1,
             activeAnchor: null,
             selectedNodeId: normalizedNextGraph?.nodes[0]?.id ?? null,
@@ -1447,7 +1507,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         isDemoMode: false,
         graphHasSavedViewport: false,
         rightPaneTab: "canvas",
-        zoomTier: "meso",
+        compactActivePane: "atlas",
+        zoomTier: resolveEffectiveZoomTier(0.8, state.zoomTierMode),
         softLimitPrompt: null,
         crossAtlasModalOpen: false,
         parseState: { status: "idle", abortController: null },
@@ -1502,6 +1563,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           ? {
               activeAnchor: options.anchor,
               anchorPulseNonce: state.anchorPulseNonce + 1,
+              compactActivePane: "reader" as const,
             }
           : {
               activeAnchor:
@@ -1522,13 +1584,18 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   },
 
   setRightPaneTab: (tab: StudioRightTab) => {
-    set({ rightPaneTab: tab });
+    set({ rightPaneTab: tab, compactActivePane: "atlas" });
+  },
+
+  setCompactActivePane: (pane: CompactActivePane) => {
+    set({ compactActivePane: pane });
   },
 
   syncZoomTier: (zoom: number, resetHysteresis = false) => {
     set((state) => {
-      const nextTier = resolveZoomTier(
+      const nextTier = resolveEffectiveZoomTier(
         zoom,
+        state.zoomTierMode,
         resetHysteresis ? undefined : state.zoomTier,
       );
       if (nextTier === state.zoomTier) return state;
@@ -1536,9 +1603,52 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     });
   },
 
+  setZoomTierMode: (mode: ZoomTierMode, currentZoom?: number) => {
+    set((state) => {
+      const nextTier =
+        mode === "auto"
+          ? currentZoom !== undefined
+            ? resolveZoomTier(currentZoom)
+            : state.zoomTier
+          : mode;
+      return {
+        zoomTierMode: mode,
+        zoomTier: nextTier,
+      };
+    });
+  },
+
+  setTheme: (theme: StudioTheme) => {
+    applyThemeToDocument(theme);
+    persistTheme(theme);
+    set({ theme });
+  },
+
+  toggleTheme: () => {
+    const next = flipStudioTheme(get().theme);
+    applyThemeToDocument(next);
+    persistTheme(next);
+    set({ theme: next });
+  },
+
+  setOnboardingModalOpen: (open: boolean) => {
+    if (open) {
+      set({ onboardingModalOpen: true });
+    } else {
+      writeOnboardingDismissed(true);
+      set({ onboardingModalOpen: false, onboardingBannerVisible: false });
+    }
+  },
+
+  dismissOnboardingBanner: () => {
+    writeOnboardingDismissed(true);
+    set({ onboardingBannerVisible: false });
+  },
+
   requestCanvasFit: () => {
     set((state) => ({
       rightPaneTab: "canvas",
+      compactActivePane: "atlas",
       canvasCommand: {
         type: "fit",
         nonce: (state.canvasCommand?.nonce ?? 0) + 1,
@@ -1549,6 +1659,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
   requestCanvasZoomTier: (tier: ZoomTier) => {
     set((state) => ({
       rightPaneTab: "canvas",
+      compactActivePane: "atlas",
+      zoomTierMode: "auto",
       zoomTier: tier,
       canvasCommand: {
         type: "zoom-tier",
@@ -1584,6 +1696,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     set((state) => ({
       activeUnitIndex: target,
       navigationNonce: state.navigationNonce + 1,
+      compactActivePane: "reader",
     }));
   },
 
@@ -1607,6 +1720,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       navigationNonce: prev.navigationNonce + 1,
       activeAnchor: anchor,
       anchorPulseNonce: prev.anchorPulseNonce + 1,
+      compactActivePane: "reader",
     }));
   },
 
@@ -1666,6 +1780,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       selectedNodeId: nodeId,
       selectedEdgeId: null,
       rightPaneTab: "canvas",
+      compactActivePane: "atlas",
       canvasFocusTarget: {
         nodeId,
         nonce: (state.canvasFocusTarget?.nonce ?? 0) + 1,
@@ -2104,6 +2219,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ? pushGraphHistory(prev.graphHistory, previousSnapshot)
         : prev.graphHistory,
       rightPaneTab: "canvas",
+      compactActivePane: "atlas",
       selectedNodeId: result.node.id,
       selectedEdgeId: null,
       editingNodeId: shouldOpenEditor ? result.node.id : null,
@@ -2337,6 +2453,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         ? pushGraphHistory(prev.graphHistory, previousSnapshot)
         : prev.graphHistory,
       rightPaneTab: "canvas",
+      compactActivePane: "atlas",
       selectedNodeId: result.node.id,
       selectedEdgeId: null,
       editingNodeId: null,
@@ -3667,7 +3784,11 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         isDemoMode: false,
         graphHasSavedViewport: true,
         rightPaneTab: "canvas",
-        zoomTier: resolveZoomTier(importedGraph.viewport.zoom),
+        compactActivePane: "atlas",
+        zoomTier: resolveEffectiveZoomTier(
+          importedGraph.viewport.zoom,
+          state.zoomTierMode,
+        ),
         softLimitPrompt: null,
         parseState: { status: "idle", abortController: null },
         ocrState: buildIdleOcrState(importedDoc.id),

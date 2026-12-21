@@ -42,11 +42,11 @@ interface OrderedTreeItem {
 }
 
 const KIND_LABELS: Record<AtlasNodeKind, string> = {
-  root: "ROOT",
-  section: "SECTION",
-  concept: "CONCEPT",
-  evidence: "EVIDENCE",
-  question: "QUESTION",
+  root: "TÀI LIỆU",
+  section: "PHẦN",
+  concept: "KHÁI NIỆM",
+  evidence: "BẰNG CHỨNG",
+  question: "CÂU HỎI",
 };
 
 const RELATION_META: Record<
@@ -54,21 +54,21 @@ const RELATION_META: Record<
   { label: string; className: string }
 > = {
   hierarchy: {
-    label: "HIERARCHY",
+    label: "PHÂN CẤP",
     className: "border-border-default text-text-tertiary",
   },
   supports: {
-    label: "SUPPORTS",
+    label: "CỦNG CỐ",
     className: "border-accent-sage/50 bg-accent-sage/10 text-accent-sage",
   },
   contrasts: {
-    label: "CONTRASTS",
+    label: "ĐỐI LẬP",
     className:
       "border-accent-terracotta/50 bg-accent-terracotta/10 text-accent-terracotta",
   },
   references: {
-    label: "REFERENCES",
-    className: "border-border-accent bg-accent-amber-soft text-accent-amber",
+    label: "LIÊN QUAN",
+    className: "border-border-accent bg-accent-amber-soft text-accent-amber-text",
   },
 };
 
@@ -463,26 +463,26 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] tabular-nums text-text-tertiary">
                   {isDemoMode ? (
-                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 text-accent-amber">
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.5 text-accent-amber-text">
                       <BookMarked className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-                      INSTANT DEMO · 0 API CALL
+                      TÀI LIỆU MẪU
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-[4px] border border-border-hairline bg-surface-elevated px-1.5 py-0.5 text-status-success">
                       <Database className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-                      DEXIE INDEXEDDB
+                      ĐÃ LƯU CỤC BỘ
                     </span>
                   )}
 
-                  <span>{graph?.nodes.length ?? 0} NODES</span>
+                  <span>{graph?.nodes.length ?? 0} THẺ</span>
                   <span>·</span>
-                  <span>{graph?.edges.length ?? 0} EDGES</span>
+                  <span>{graph?.edges.length ?? 0} LIÊN KẾT</span>
                   <span>·</span>
-                  <span className="text-accent-amber">
-                    {groundedTotal} ANCHORS 0..1
+                  <span className="text-accent-amber-text">
+                    {groundedTotal} TRÍCH DẪN
                   </span>
                   <span>·</span>
-                  <span>LANG {languageBadge}</span>
+                  <span>NGÔN NGỮ {languageBadge}</span>
                   {displayedElapsedMs > 0 ? (
                     <>
                       <span>·</span>
@@ -495,12 +495,12 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                   <button
                     type="button"
                     onClick={() => setByokModalOpen(true)}
-                    className="inline-flex items-center gap-1 font-mono text-[10.5px] text-accent-amber underline-offset-4 hover:underline"
+                    className="inline-flex items-center gap-1 font-mono text-[10.5px] text-accent-amber-text underline-offset-4 hover:underline"
                   >
                     <KeyRound className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
                     {freeTrialQuota?.freeTrialEnabled
-                      ? `Dùng thử: ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} · Nhập BYOK`
-                      : "Chưa nhập BYOK key"}
+                      ? `Miễn phí: ${freeTrialQuota.remainingGenerate}/${freeTrialQuota.limitGenerate} · Nhập API Key`
+                      : "Nhập API Key"}
                   </button>
                 ) : null}
               </div>
@@ -511,11 +511,11 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                   {(
                     [
                       ["all", "Tất cả", orderedItems.length],
-                      ["root", "Root", kindCounts.root],
-                      ["section", "Section", kindCounts.section],
-                      ["concept", "Concept", kindCounts.concept],
-                      ["evidence", "Evidence", kindCounts.evidence],
-                      ["question", "Question", kindCounts.question],
+                      ["root", "Tài liệu", kindCounts.root],
+                      ["section", "Phần", kindCounts.section],
+                      ["concept", "Khái niệm", kindCounts.concept],
+                      ["evidence", "Bằng chứng", kindCounts.evidence],
+                      ["question", "Câu hỏi", kindCounts.question],
                     ] as const
                   ).map(([key, label, count]) => {
                     const selected = kindFilter === key;
@@ -525,10 +525,10 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                         type="button"
                         aria-pressed={selected}
                         onClick={() => setKindFilter(key)}
-                        className={`inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 font-mono text-[10.5px] tabular-nums transition-colors ${
+                        className={`inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 text-[11.5px] font-medium tabular-nums transition-colors ${
                           selected
-                            ? "border-border-accent bg-accent-amber-soft text-accent-amber"
-                            : "border-border-hairline bg-surface-elevated text-text-tertiary hover:border-border-default hover:text-text-secondary"
+                            ? "border-border-accent bg-accent-amber-soft text-accent-amber-text"
+                            : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-strong hover:text-text-primary"
                         }`}
                       >
                         <span>{label}</span>
@@ -731,7 +731,7 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                     data.kind === "root"
                       ? "border-l-2 border-l-accent-amber"
                       : data.kind === "section"
-                        ? "border-t-2 border-t-[#C8C4BA]"
+                        ? "border-t-2 border-t-accent-stone"
                         : data.kind === "question"
                           ? "border-l-2 border-l-accent-terracotta"
                           : "";
@@ -766,7 +766,7 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           {data.kind === "section" && sectionOrder !== undefined ? (
-                            <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#C8C4BA] tabular-nums">
+                            <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-accent-stone tabular-nums">
                               § {String(sectionOrder).padStart(2, "0")}
                             </span>
                           ) : null}
@@ -779,7 +779,7 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                               />
                             ) : data.kind === "section" ? (
                               <span
-                                className="h-1.5 w-1.5 rounded-full bg-[#C8C4BA]"
+                                className="h-1.5 w-1.5 rounded-full bg-accent-stone"
                                 aria-hidden="true"
                               />
                             ) : data.kind === "concept" ? (
@@ -851,11 +851,11 @@ export function SynthesisInspector({ embedded = false }: SynthesisInspectorProps
                                     selectNode(node.id);
                                     focusAnchor(anchor);
                                   }}
-                                  title={`Nhảy tới ${anchor.documentTitle ? `${anchor.documentTitle} · ${unitText}` : chipText} và highlight trích dẫn (độ tin cậy ${Math.round(anchor.confidence * 100)}%)`}
+                                  title={`Mở đoạn gốc · ${anchor.documentTitle ? `${anchor.documentTitle} · ${unitText}` : chipText}`}
                                   className={`inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors duration-100 ${
                                     isAnchorActive
                                       ? "border-accent-amber bg-accent-amber text-text-on-accent"
-                                      : "border-border-accent bg-accent-amber-soft text-accent-amber hover:bg-accent-amber hover:text-text-on-accent"
+                                      : "border-border-accent bg-accent-amber-soft text-accent-amber-text hover:bg-accent-amber hover:text-text-on-accent"
                                   }`}
                                 >
                                   {accent ? (

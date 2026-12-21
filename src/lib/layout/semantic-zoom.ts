@@ -1,11 +1,16 @@
 /**
- * Pure 3-tier Semantic Zoom level-of-detail (LOD) resolver with hysteresis.
- * Thresholds are locked by docs/DESIGN.md §5.1 and docs/SPEC.md §8:
- * - Initial defaults: Macro (< 0.50), Meso (0.50..1.05), Micro (>= 1.05)
- * - Hysteresis bands: Macro <-> Meso at 0.48 / 0.52; Meso <-> Micro at 1.02 / 1.08
+ * Pure 3-tier Semantic Zoom level-of-detail (LOD) resolver with hysteresis
+ * and explicit user lock modes.
+ *
+ * Non-overlapping thresholds locked by docs/DESIGN.md §5.1 and docs/SPEC.md §8:
+ * - Tổng quan (Macro): < 50% (zoom < 0.50)
+ * - Tóm tắt (Meso): 50% – dưới 105% (0.50 <= zoom < 1.05)
+ * - Chi tiết (Micro): ≥ 105% (zoom >= 1.05)
+ * - Hysteresis bands in auto mode: Macro <-> Meso at 0.48 / 0.52; Meso <-> Micro at 1.02 / 1.08
  */
 
 export type ZoomTier = "macro" | "meso" | "micro";
+export type ZoomTierMode = "auto" | ZoomTier;
 
 export const ZOOM_THRESHOLDS = {
   macroMax: 0.5,
@@ -17,8 +22,8 @@ export const ZOOM_THRESHOLDS = {
 } as const;
 
 /**
- * Deterministic zoom targets when switching tiers explicitly from the Zoom HUD.
- * Chosen well outside both hysteresis deadbands so each button lands crisply.
+ * Deterministic zoom targets when switching tiers explicitly (e.g. Command Palette).
+ * Chosen well outside both hysteresis deadbands so each level lands crisply.
  */
 export const ZOOM_TIER_TARGET_ZOOM: Record<ZoomTier, number> = {
   macro: 0.38,
@@ -30,27 +35,31 @@ export interface ZoomTierMetadata {
   tier: ZoomTier;
   code: string;
   label: string;
+  rangeLabel: string;
   description: string;
 }
 
 export const ZOOM_TIER_META: Record<ZoomTier, ZoomTierMetadata> = {
   macro: {
     tier: "macro",
-    code: "MACRO",
-    label: "Macro",
-    description: "Toàn cảnh cấu trúc chương & nhánh chính (< 50%)",
+    code: "TỔNG QUAN",
+    label: "Tổng quan",
+    rangeLabel: "< 50%",
+    description: "Xem cấu trúc chương & nhánh chính (< 50%)",
   },
   meso: {
     tier: "meso",
-    code: "MESO",
-    label: "Meso",
-    description: "Đọc tóm tắt, chip trích dẫn & thẻ ngữ nghĩa (50–105%)",
+    code: "TÓM TẮT",
+    label: "Tóm tắt",
+    rangeLabel: "50% – dưới 105%",
+    description: "Đọc tóm tắt ngắn, thẻ ngữ nghĩa & nguồn trích dẫn (50% – dưới 105%)",
   },
   micro: {
     tier: "micro",
-    code: "MICRO",
-    label: "Micro",
-    description: "Soi chi tiết luận điểm, trích dẫn nguyên văn & neo 0..1 (>= 105%)",
+    code: "CHI TIẾT",
+    label: "Chi tiết",
+    rangeLabel: "≥ 105%",
+    description: "Soi chi tiết luận điểm, trích dẫn nguyên văn & mở đoạn gốc (≥ 105%)",
   },
 };
 
@@ -87,4 +96,19 @@ export function resolveZoomTier(zoom: number, previous?: ZoomTier): ZoomTier {
   if (zoom < ZOOM_THRESHOLDS.mesoToMacro) return "macro";
   if (zoom >= ZOOM_THRESHOLDS.mesoToMicro) return "micro";
   return "meso";
+}
+
+/**
+ * Resolves the active display tier honoring either `"auto"` (continuous zoom +
+ * hysteresis) or an explicit user lock (`"macro" | "meso" | "micro"`).
+ */
+export function resolveEffectiveZoomTier(
+  zoom: number,
+  mode: ZoomTierMode,
+  previous?: ZoomTier,
+): ZoomTier {
+  if (mode !== "auto") {
+    return mode;
+  }
+  return resolveZoomTier(zoom, previous);
 }

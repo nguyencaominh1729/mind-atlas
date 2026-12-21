@@ -52,20 +52,20 @@ export function AnchorHighlightOverlay({
               times: [0, 0.45, 1],
             }}
             style={boxStyle}
-            className="absolute rounded-[3px] border border-accent-amber bg-accent-amber-soft shadow-[0_0_0_1px_rgba(229,154,60,0.22)]"
+            className="absolute rounded-[3px] border border-accent-amber bg-[var(--anchor-highlight-bg)] shadow-[var(--shadow-accent-ring)]"
           >
             {onClickHighlight ? (
               <button
                 type="button"
                 onClick={onClickHighlight}
-                title="Bấm để tập trung vào nút liên kết trên Knowledge Canvas"
-                aria-label="Tập trung vào nút liên kết trên Knowledge Canvas"
+                title="Bấm để xem thẻ tương ứng trên bản đồ tri thức"
+                aria-label="Xem thẻ tương ứng trên bản đồ tri thức"
                 className="pointer-events-auto h-full w-full cursor-pointer rounded-[2px] bg-transparent transition-colors hover:bg-accent-amber/15"
               />
             ) : null}
 
             {index === 0 && confidence !== undefined ? (
-              <span className="pointer-events-none absolute -top-5 left-0 inline-flex items-center rounded-[4px] border border-border-accent bg-surface-base px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums tracking-[0.04em] text-accent-amber">
+              <span className="pointer-events-none absolute -top-5 left-0 inline-flex items-center rounded-[4px] border border-border-accent bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums tracking-[0.04em] text-accent-amber-text">
                 {Math.round(confidence * 100)}%
               </span>
             ) : null}

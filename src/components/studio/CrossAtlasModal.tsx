@@ -255,7 +255,7 @@ export function CrossAtlasModal() {
       {/* Modal Header */}
       <div className="flex items-center justify-between gap-3 border-b border-border-hairline px-4 py-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-accent bg-accent-amber-soft text-accent-amber">
+          <span className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-border-accent bg-accent-amber-soft text-accent-amber-text">
             <GitCompareArrows
               className="h-3.5 w-3.5"
               strokeWidth={1.5}
@@ -265,12 +265,12 @@ export function CrossAtlasModal() {
           <div>
             <h1
               id={headingId}
-              className="text-[15px] font-semibold leading-[1.3] tracking-[-0.015em] text-text-primary"
+              className="text-[15.5px] font-semibold leading-[1.3] tracking-[-0.015em] text-text-primary"
             >
-              Multi-Document Cross-Atlas
+              Đối chiếu nhiều tài liệu (Cross-Atlas)
             </h1>
-            <p className="font-mono text-[10.5px] text-text-tertiary">
-              Chọn {CROSS_ATLAS_MIN_SOURCES}–{CROSS_ATLAS_MAX_SOURCES} tài liệu để tổng hợp &amp; đối chiếu luận điểm xuyên nguồn
+            <p className="text-[12px] text-text-tertiary">
+              Chọn {CROSS_ATLAS_MIN_SOURCES}–{CROSS_ATLAS_MAX_SOURCES} tài liệu để tổng hợp &amp; so sánh luận điểm xuyên nguồn
             </p>
           </div>
         </div>
@@ -318,7 +318,7 @@ export function CrossAtlasModal() {
             </span>
             <span className="font-mono text-[11px] tabular-nums text-text-tertiary">
               Đã chọn{" "}
-              <strong className="font-medium text-accent-amber">
+              <strong className="font-medium text-accent-amber-text">
                 {selectedSources.length}/{CROSS_ATLAS_MAX_SOURCES}
               </strong>{" "}
               · {totalSelectedUnits} trang/slide
@@ -411,8 +411,8 @@ export function CrossAtlasModal() {
                             {src.title}
                           </span>
                           {src.isDemo ? (
-                            <span className="shrink-0 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-accent-amber">
-                              Demo
+                            <span className="shrink-0 rounded-[4px] border border-border-accent bg-accent-amber-soft px-1.5 py-0.2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-accent-amber-text">
+                              Mẫu
                             </span>
                           ) : null}
                         </div>
@@ -450,7 +450,7 @@ export function CrossAtlasModal() {
         </div>
 
         {/* Quota / Fair-Split Info Strip */}
-        <div className="rounded-[6px] border border-border-hairline bg-surface-base px-3 py-2 text-[11.5px] leading-[1.5] text-text-secondary">
+        <div className="rounded-[6px] border border-border-hairline bg-surface-base px-3 py-2.5 text-[12.5px] leading-[1.55] text-text-secondary">
           {!hasByokKey && freeTrialQuota?.freeTrialEnabled ? (
             <span>
               Chế độ dùng thử: tính vào hạn mức{" "}
@@ -502,7 +502,7 @@ export function CrossAtlasModal() {
                 aria-hidden="true"
               />
             )}
-            <span>Tạo Cross-Atlas &amp; Đối chiếu</span>
+            <span>Tạo bản đồ đối chiếu</span>
           </button>
         </div>
       </form>

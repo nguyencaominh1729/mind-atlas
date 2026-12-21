@@ -20,42 +20,42 @@ const RELATION_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: "hierarchy",
-    label: "Hierarchy",
-    dotClass: "bg-[#8C8A84]",
+    label: "Phân cấp",
+    dotClass: "bg-text-tertiary",
     activeClass: "border-border-strong bg-surface-subtle text-text-primary",
   },
   {
     value: "supports",
-    label: "Supports",
+    label: "Củng cố",
     dotClass: "bg-accent-sage",
     activeClass: "border-accent-sage/70 bg-surface-subtle text-accent-sage",
   },
   {
     value: "contrasts",
-    label: "Contrasts",
+    label: "Đối lập",
     dotClass: "bg-accent-terracotta",
     activeClass: "border-accent-terracotta/70 bg-surface-subtle text-accent-terracotta",
   },
   {
     value: "references",
-    label: "References",
+    label: "Liên quan",
     dotClass: "bg-accent-amber",
-    activeClass: "border-border-accent bg-accent-amber-soft text-accent-amber",
+    activeClass: "border-border-accent bg-accent-amber-soft text-accent-amber-text",
   },
 ];
 
 const RELATION_LABEL_FALLBACK: Record<AtlasEdgeRelation, string> = {
-  hierarchy: "HIERARCHY",
-  supports: "SUPPORTS",
-  contrasts: "CONTRASTS",
-  references: "REFERENCES",
+  hierarchy: "PHÂN CẤP",
+  supports: "CỦNG CỐ",
+  contrasts: "ĐỐI LẬP",
+  references: "LIÊN QUAN",
 };
 
 const RELATION_BADGE_CLASS: Record<AtlasEdgeRelation, string> = {
   hierarchy: "border-border-default bg-surface-elevated text-text-secondary",
   supports: "border-accent-sage/60 bg-surface-elevated text-accent-sage",
   contrasts: "border-accent-terracotta/60 bg-surface-elevated text-accent-terracotta",
-  references: "border-border-accent bg-surface-elevated text-accent-amber",
+  references: "border-border-accent bg-surface-elevated text-accent-amber-text",
 };
 
 function SemanticEdgeComponent({
@@ -118,7 +118,7 @@ function SemanticEdgeComponent({
           curvature: 0.28,
         });
 
-  let stroke = "#383842";
+  let stroke = "var(--edge-hierarchy)";
   let strokeWidth = 1.25;
   let strokeDasharray: string | undefined;
   let opacity = 1;
@@ -126,35 +126,35 @@ function SemanticEdgeComponent({
 
   if (relation === "hierarchy") {
     stroke = isActive
-      ? "#8C8A84"
+      ? "var(--edge-hierarchy-active)"
       : zoomTier === "macro"
-        ? "#454550"
-        : "#383842";
-    strokeWidth = zoomTier === "macro" ? 1.5 : isActive ? 1.6 : 1.25;
+        ? "var(--edge-hierarchy-macro)"
+        : "var(--edge-hierarchy)";
+    strokeWidth = zoomTier === "macro" ? 1.5 : isActive ? 1.65 : 1.3;
   } else if (relation === "supports") {
-    stroke = "#7FA896";
-    strokeWidth = isActive ? 1.75 : 1.25;
-    opacity = zoomTier === "macro" && !isActive ? 0.22 : 0.92;
+    stroke = "var(--edge-supports)";
+    strokeWidth = isActive ? 1.8 : 1.35;
+    opacity = zoomTier === "macro" && !isActive ? 0.28 : 0.94;
     markerEnd = "url(#atlas-arrow-supports)";
   } else if (relation === "contrasts") {
-    stroke = "#D97757";
-    strokeWidth = isActive ? 1.75 : 1.25;
+    stroke = "var(--edge-contrasts)";
+    strokeWidth = isActive ? 1.8 : 1.35;
     strokeDasharray = "4 4";
-    opacity = zoomTier === "macro" && !isActive ? 0.22 : 0.92;
+    opacity = zoomTier === "macro" && !isActive ? 0.28 : 0.94;
     markerEnd = "url(#atlas-arrow-contrasts)";
   } else {
     // references
-    stroke = "#E59A3C";
-    strokeWidth = hovered || selected ? 1.75 : 1.25;
+    stroke = "var(--edge-references)";
+    strokeWidth = hovered || selected ? 1.8 : 1.35;
     strokeDasharray = hovered || selected ? undefined : "2 3";
     opacity =
       hovered || selected
         ? 1
         : zoomTier === "macro"
-          ? 0.2
+          ? 0.24
           : isNearSelection
-            ? 0.85
-            : 0.45;
+            ? 0.88
+            : 0.52;
     markerEnd = "url(#atlas-arrow-references)";
   }
 
@@ -207,7 +207,7 @@ function SemanticEdgeComponent({
             onClick={(e) => e.stopPropagation()}
             role="toolbar"
             aria-label="Đổi loại cạnh hoặc xóa liên kết"
-            className="nodrag nopan nokey pointer-events-auto absolute z-30 flex items-center gap-0.5 rounded-[6px] border border-border-accent bg-surface-overlay p-1 shadow-[0_12px_28px_rgba(0,0,0,0.55)]"
+            className="nodrag nopan nokey pointer-events-auto absolute z-30 flex items-center gap-0.5 rounded-[6px] border border-border-accent bg-surface-overlay p-1 shadow-[var(--shadow-overlay)]"
           >
             {RELATION_OPTIONS.map((opt) => {
               const isCurrent = relation === opt.value;
