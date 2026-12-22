@@ -1,16 +1,22 @@
-import {
-  createGoogle,
-  type GoogleLanguageModelOptions,
-} from "@ai-sdk/google";
+import { createGoogle } from "@ai-sdk/google";
 import { Output, streamText } from "ai";
 import { trimCrossSourcesToMaxUnits } from "@/lib/ai/cross-atlas";
 import {
-  createAtlasNdjsonStream,
+  buildGeminiProviderOptions,
+  isGeminiOverloadError,
+  resolveGeminiFallbackModelId,
+} from "@/lib/ai/gemini-resilience";
+import {
+  createResilientAtlasNdjsonStream,
   NDJSON_HEADERS,
   sanitizeAnalyzeError,
 } from "@/lib/ai/ndjson-stream";
 import { buildAnalyzePrompts } from "@/lib/ai/prompts";
-import { consumeFreeTrialQuota, extractClientIp } from "@/lib/ai/rate-limit";
+import {
+  consumeFreeTrialQuota,
+  extractClientIp,
+  refundFreeTrialQuota,
+} from "@/lib/ai/rate-limit";
 import {
   analyzeRequestSchema,
   atlasSynthesisBatchSchema,
@@ -96,10 +102,25 @@ export async function POST(request: Request): Promise<Response> {
   // 4) Public Free Trial IP rate limiting & silent unit cap (bypassed completely for BYOK)
   let effectivePayload: AnalyzeRequest = parsed.data;
   let trialQuotaRemaining: number | null = null;
+  let trialClientIp: string | null = null;
+  const quotaTimestamp = new Date();
+  let quotaConsumed = false;
+  let quotaRefunded = false;
+
+  const refundTrialQuotaOnce = async (): Promise<void> => {
+    if (!quotaConsumed || quotaRefunded || !trialClientIp) return;
+    quotaRefunded = true;
+    await refundFreeTrialQuota(trialClientIp, effectivePayload.mode, {
+      now: () => quotaTimestamp,
+    });
+  };
 
   if (!auth.isByok) {
     const clientIp = extractClientIp(request);
-    const quota = await consumeFreeTrialQuota(clientIp, effectivePayload.mode);
+    trialClientIp = clientIp;
+    const quota = await consumeFreeTrialQuota(clientIp, effectivePayload.mode, {
+      now: () => quotaTimestamp,
+    });
 
     if (!quota.allowed) {
       const actionLabel =
@@ -126,6 +147,7 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
+    quotaConsumed = true;
     trialQuotaRemaining = quota.remaining;
 
     if (effectivePayload.mode === "cross" && effectivePayload.crossSources) {
@@ -159,54 +181,57 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   // 5) Stream flat structured output over NDJSON via ai@7 + @ai-sdk/google@4
+  //    with automatic 503 retry (800ms), fallback model switch, and quota refund
   try {
     const { system, prompt } = buildAnalyzePrompts(effectivePayload);
-    const modelId = resolveAuthorizedGeminiModelId({
+    const headerModel = request.headers.get("x-gemini-model");
+    const primaryModelId = resolveAuthorizedGeminiModelId({
       isByok: auth.isByok,
-      headerModel: request.headers.get("x-gemini-model"),
+      headerModel,
       envModel: process.env.GEMINI_MODEL_ID,
     });
+    const fallbackModelId = resolveGeminiFallbackModelId({
+      primaryModelId,
+      isByok: auth.isByok,
+      headerModel,
+    });
     const googleProvider = createGoogle({ apiKey: auth.apiKey });
-    const model = googleProvider(modelId);
-
-    // Gemini 3.x uses thinkingLevel (never legacy thinkingBudget) and default sampling
-    const googleOptions: GoogleLanguageModelOptions = {
-      structuredOutputs: true,
-      thinkingConfig: {
-        thinkingLevel: "minimal",
-      },
-    };
-
-    let capturedStreamError: unknown = null;
 
     const outputSchema =
       effectivePayload.mode === "cross"
         ? crossAtlasSynthesisBatchSchema
         : atlasSynthesisBatchSchema;
 
-    const result = streamText({
-      model,
-      system,
-      prompt,
-      output: Output.object({ schema: outputSchema }),
-      abortSignal: request.signal,
-      providerOptions: {
-        google: googleOptions,
-      },
-      onError: ({ error }) => {
-        capturedStreamError = error;
-      },
-    });
+    const ndjsonStream = createResilientAtlasNdjsonStream(
+      (step) => {
+        let capturedStreamError: unknown = null;
+        const result = streamText({
+          model: googleProvider(step.modelId),
+          system,
+          prompt,
+          output: Output.object({ schema: outputSchema }),
+          maxRetries: 0,
+          abortSignal: request.signal,
+          providerOptions: {
+            google: buildGeminiProviderOptions(step.modelId),
+          },
+          onError: ({ error }) => {
+            capturedStreamError = error;
+          },
+        });
 
-    const ndjsonStream = createAtlasNdjsonStream(
-      {
-        partialOutputStream: result.partialOutputStream,
-        output: result.output,
+        return {
+          partialOutputStream: result.partialOutputStream,
+          output: result.output,
+          getStreamError: () => capturedStreamError,
+        };
       },
       {
+        primaryModelId,
+        fallbackModelId,
         signal: request.signal,
         apiKey: auth.apiKey,
-        getStreamError: () => capturedStreamError,
+        onOverloadExhausted: refundTrialQuotaOnce,
       },
     );
 
@@ -223,6 +248,14 @@ export async function POST(request: Request): Promise<Response> {
       headers: responseHeaders,
     });
   } catch (error) {
+    if (isGeminiOverloadError(error, request.signal)) {
+      try {
+        await refundTrialQuotaOnce();
+      } catch {
+        // Never suppress error response if refund persistence fails
+      }
+    }
+
     const sanitized = sanitizeAnalyzeError(error, {
       signal: request.signal,
       apiKey: auth.apiKey,

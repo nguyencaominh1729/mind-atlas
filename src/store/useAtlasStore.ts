@@ -5,6 +5,7 @@ import {
   type ReaderRotation,
 } from "@/lib/reader/reader-controls";
 import { create } from "zustand";
+import type { StudioNoticeKind } from "@/lib/ui/toast";
 import {
   clearStoredGeminiApiKey,
   getStoredAtlasLanguage,
@@ -232,7 +233,7 @@ export interface StudioNoticeAction {
 
 export interface StudioNotice {
   id: number;
-  kind: "info" | "success" | "warning" | "error";
+  kind: StudioNoticeKind;
   message: string;
   action?: StudioNoticeAction;
 }
@@ -423,7 +424,7 @@ interface AtlasStoreState {
   importWorkspaceJson: (file: File) => Promise<boolean>;
   stopSynthesis: () => void;
   clearSynthesisError: () => void;
-  clearNotice: () => void;
+  clearNotice: (noticeId?: number) => void;
 }
 
 let noticeCounter = 1;
@@ -926,10 +927,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       graphHistory: createGraphHistory(),
       notice: options?.silent
         ? state.notice
-        : nextNotice(
-            "info",
-            "Đã mở Instant Demo (0 API call) — bấm vào bất kỳ chip trích dẫn màu Archival Amber nào để kiểm chứng highlight 0..1.",
-          ),
+        : nextNotice("info", "Đã mở tài liệu mẫu (0 lượt API)."),
     }));
   },
 
@@ -1023,7 +1021,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           expandingNodeId: null,
           notice: nextNotice(
             "info",
-            `Tệp "${freshDoc.fileName}" đã có sẵn trong IndexedDB (trùng SHA-256) — đã mở bản đã lưu.`,
+            `Đã mở bản đã lưu "${freshDoc.fileName}".`,
           ),
         });
         return;
@@ -1189,7 +1187,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         expandingNodeId: null,
         notice: nextNotice(
           "success",
-          `Đã phân tích ${parsed.units.length} ${detected.format === "pdf" ? "trang" : "slide"} từ "${file.name}" và lưu cục bộ vào IndexedDB.`,
+          `Đã đọc ${parsed.units.length} ${detected.format === "pdf" ? "trang" : "slide"} từ "${file.name}".`,
         ),
       });
     } catch (error) {
@@ -1203,7 +1201,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
                   abortController: null,
                 }
               : state.parseState,
-          notice: nextNotice("warning", `Đã hủy phân tích tệp "${file.name}".`),
+          notice: nextNotice("warning", "Đã hủy đọc tệp."),
         }));
         return;
       }
@@ -1405,7 +1403,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             expandingNodeId: null,
             notice: nextNotice(
               "info",
-              `Đã xóa "${target?.fileName ?? documentId}" khỏi IndexedDB.`,
+              `Đã xóa "${target?.fileName ?? documentId}".`,
             ),
           });
         } else {
@@ -1433,7 +1431,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             expandingNodeId: null,
             notice: nextNotice(
               "info",
-              `Đã xóa "${target?.fileName ?? documentId}" khỏi IndexedDB.`,
+              `Đã xóa "${target?.fileName ?? documentId}".`,
             ),
           });
         }
@@ -1445,7 +1443,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           ),
           notice: nextNotice(
             "info",
-            `Đã xóa "${target?.fileName ?? documentId}" khỏi IndexedDB.`,
+            `Đã xóa "${target?.fileName ?? documentId}".`,
           ),
         }));
       }
@@ -2113,10 +2111,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         layoutNonce: state.layoutNonce + 1,
         graphHasSavedViewport: false,
         notice: options?.resetPinned
-          ? nextNotice(
-              "info",
-              `Đã sắp xếp lại toàn bộ ${result.nodes.length} nút bằng ELK Auto-Layout (${result.elapsedMs}ms).`,
-            )
+          ? nextNotice("info", `Đã sắp xếp lại ${result.nodes.length} nút.`)
           : state.notice,
       }));
 
@@ -2177,7 +2172,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
               groundedAnchorCount: countGroundedAnchors(restoredGraph),
             }
           : prev.synthesisState,
-      notice: nextNotice("info", "Đã hoàn tác thay đổi đồ thị."),
+      notice: nextNotice("info", "Đã hoàn tác."),
     }));
 
     persistGraphNow(restoredGraph);
@@ -2227,7 +2222,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
               groundedAnchorCount: countGroundedAnchors(restoredGraph),
             }
           : prev.synthesisState,
-      notice: nextNotice("info", "Đã làm lại thay đổi đồ thị."),
+      notice: nextNotice("info", "Đã làm lại."),
     }));
 
     persistGraphNow(restoredGraph);
@@ -2269,7 +2264,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       editingNodeId: null,
       selectedNodeId: nodeId,
       selectedEdgeId: null,
-      notice: nextNotice("success", `Đã cập nhật nút "${result.node.data.title}".`),
+      notice: nextNotice("success", `Đã lưu "${result.node.data.title}".`),
     }));
 
     persistGraphNow(result.graph);
@@ -2300,7 +2295,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       graphHistory: pushGraphHistory(prev.graphHistory, previousSnapshot),
       notice: nextNotice(
         status === "verified" ? "success" : "info",
-        `Đã gắn trạng thái "${statusLabel}" cho "${result.node.data.title}".`,
+        `Đã gắn "${statusLabel}".`,
       ),
     }));
 
@@ -2437,10 +2432,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
               groundedAnchorCount: countGroundedAnchors(result.graph),
             }
           : prev.synthesisState,
-      notice: nextNotice(
-        "info",
-        `Đã xóa nút "${result.removedNode.data.title}" (Ctrl+Z để hoàn tác).`,
-      ),
+      notice: nextNotice("info", "Đã xóa nút (Ctrl+Z để hoàn tác)."),
     }));
 
     persistGraphNow(result.graph);
@@ -2476,10 +2468,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
               edgeCount: result.graph.edges.length,
             }
           : prev.synthesisState,
-      notice: nextNotice(
-        "success",
-        "Đã tạo liên kết mới — bấm chọn cạnh để đổi loại quan hệ.",
-      ),
+      notice: nextNotice("success", "Đã tạo liên kết mới."),
     }));
 
     persistGraphNow(result.graph);
@@ -2535,7 +2524,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
               edgeCount: result.graph.edges.length,
             }
           : prev.synthesisState,
-      notice: nextNotice("info", "Đã xóa cạnh liên kết (Ctrl+Z để hoàn tác)."),
+      notice: nextNotice("info", "Đã xóa liên kết."),
     }));
 
     persistGraphNow(result.graph);
@@ -2636,9 +2625,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           : prev.synthesisState,
       notice: nextNotice(
         "success",
-        result.anchor
-          ? `Đã tạo nút trích dẫn mới từ ${unitLabel} (${Math.round(result.anchor.confidence * 100)}% tọa độ 0..1).`
-          : `Đã tạo nút trích dẫn mới từ ${unitLabel}.`,
+        `Đã tạo nút trích dẫn từ ${unitLabel}.`,
       ),
     }));
 
@@ -2672,12 +2659,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       notice: nextNotice(
         "info",
         mode === "session"
-          ? result.migrated
-            ? "Đã chuyển API Key sang sessionStorage (tự xóa ngay khi đóng tab)."
-            : "Đã chọn lưu API Key theo phiên (sessionStorage — tự xóa khi đóng tab)."
-          : result.migrated
-            ? "Đã chuyển API Key sang localStorage (giữ lại giữa các lần mở trình duyệt)."
-            : "Đã chọn lưu API Key trên trình duyệt (localStorage).",
+          ? "Đã chọn lưu API Key theo phiên."
+          : "Đã chọn lưu API Key trên trình duyệt.",
       ),
     });
   },
@@ -2712,8 +2695,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       notice: nextNotice(
         "success",
         targetMode === "session"
-          ? "Đã lưu Gemini API Key (BYOK) vào sessionStorage — tự xóa ngay khi đóng tab."
-          : "Đã lưu Gemini API Key (BYOK) vào localStorage trình duyệt.",
+          ? "Đã lưu API Key theo phiên."
+          : "Đã lưu API Key cục bộ.",
       ),
     }));
   },
@@ -2723,10 +2706,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     set({
       hasByokKey: false,
       maskedByokKey: null,
-      notice: nextNotice(
-        "info",
-        "Đã xóa sạch Gemini API Key khỏi cả localStorage và sessionStorage.",
-      ),
+      notice: nextNotice("info", "Đã xóa API Key khỏi trình duyệt."),
     });
     void get().fetchFreeTrialQuota();
   },
@@ -3111,10 +3091,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         : null;
       const successMessage =
         isCrossMode && crossSummary
-          ? `Đã tổng hợp Cross-Atlas gồm ${finalGraph.nodes.length} nút (${groundedCount} trích dẫn 0..1) và ${crossSummary.crossDocumentEdgeCounts.total} liên kết xuyên tài liệu (${crossSummary.crossDocumentEdgeCounts.supports} củng cố · ${crossSummary.crossDocumentEdgeCounts.contrasts} đối chiếu) từ ${crossSourceBundles.length} nguồn.`
-          : `Đã tổng hợp ${finalGraph.nodes.length} nút tri thức (${groundedCount} trích dẫn 0..1 đã định vị)${
-              isDemoMode ? "." : " và lưu vào IndexedDB."
-            }`;
+          ? `Đã tạo Cross-Atlas (${finalGraph.nodes.length} nút · ${crossSummary.crossDocumentEdgeCounts.total} liên kết).`
+          : `Đã tạo ${finalGraph.nodes.length} nút (${groundedCount} trích dẫn).`;
 
       set((state) => ({
         graph: finalGraph,
@@ -3177,7 +3155,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             chunkCount,
             abortController: null,
           },
-          notice: nextNotice("warning", "Đã dừng luồng tổng hợp Knowledge Atlas."),
+          notice: nextNotice("warning", "Đã dừng tổng hợp."),
         });
         if (isFreeTrialRun) {
           void get().fetchFreeTrialQuota();
@@ -3534,7 +3512,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         },
         notice: nextNotice(
           "success",
-          `Đã đào sâu thêm ${mergedFinal.addedNodeIds.length} nút tri thức dưới "${focusNode.data.title}".`,
+          `Đã đào sâu thêm ${mergedFinal.addedNodeIds.length} nút.`,
         ),
       }));
 
@@ -3564,10 +3542,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             chunkCount,
             abortController: null,
           },
-          notice: nextNotice(
-            "warning",
-            "Đã dừng đào sâu nhánh — toàn bộ bản đồ hiện tại được giữ nguyên.",
-          ),
+          notice: nextNotice("warning", "Đã dừng đào sâu nhánh."),
         });
         if (isFreeTrialRun) {
           void get().fetchFreeTrialQuota();
@@ -3651,7 +3626,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       set({
         notice: nextNotice(
           "success",
-          `Đã xuất bản sao lưu "${fileName}" (${graph.nodes.length} nút, gồm vị trí ghim & trạng thái gập nhánh).`,
+          `Đã xuất sao lưu (${graph.nodes.length} nút).`,
         ),
       });
       return true;
@@ -3689,10 +3664,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         "text/markdown;charset=utf-8",
       );
       set({
-        notice: nextNotice(
-          "success",
-          `Đã xuất dàn ý Markdown "${fileName}" kèm YAML frontmatter và trích dẫn trang/slide.`,
-        ),
+        notice: nextNotice("success", "Đã xuất dàn ý Markdown."),
       });
       return true;
     } catch (error) {
@@ -3739,7 +3711,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       set({
         notice: nextNotice(
           "success",
-          `Đã xuất đồ thị vector "${fileName}" (${visible.nodes.length} nút hiển thị).`,
+          `Đã xuất SVG (${visible.nodes.length} nút).`,
         ),
       });
       return true;
@@ -3784,7 +3756,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       set({
         notice: nextNotice(
           "success",
-          `Đã xuất ảnh Retina 2x "${fileName}" (${visible.nodes.length} nút hiển thị).`,
+          `Đã xuất ảnh PNG (${visible.nodes.length} nút).`,
         ),
       });
       return true;
@@ -3832,7 +3804,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       set({
         notice: nextNotice(
           "success",
-          `Đã xuất Obsidian Canvas "${fileName}" (${visible.nodes.length} nút, ${visible.edges.length} cạnh · JSON Canvas 1.0).`,
+          `Đã xuất Obsidian Canvas (${visible.nodes.length} nút).`,
         ),
       });
       return true;
@@ -3883,7 +3855,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       set({
         notice: nextNotice(
           "success",
-          `Đã xuất ${cards.length} thẻ ôn tập Anki "${fileName}" (UTF-8 BOM · RFC 4180).`,
+          `Đã xuất ${cards.length} thẻ Anki (.csv).`,
         ),
       });
       return true;
@@ -3929,7 +3901,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
       get().synthesisState.abortController?.abort();
       cancelPendingGraphPersist();
 
-      const { document: importedDoc, units: importedUnits, graph: importedGraph, remappedDocumentId } =
+      const { document: importedDoc, units: importedUnits, graph: importedGraph } =
         parsed.data;
 
       await saveImportedWorkspace(importedDoc, importedUnits, importedGraph);
@@ -3990,9 +3962,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
         graphHistory: createGraphHistory(),
         notice: nextNotice(
           "success",
-          `Đã nhập "${importedDoc.title}" (${importedGraph.nodes.length} nút) vào IndexedDB${
-            remappedDocumentId ? " (đã tự cấp ID mới tránh ghi đè bản cũ)" : ""
-          }.`,
+          `Đã nhập "${importedDoc.title}" (${importedGraph.nodes.length} nút).`,
         ),
       }));
 
@@ -4029,10 +3999,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
 
     if (targetUnitIndices.length === 0) {
       set({
-        notice: nextNotice(
-          "info",
-          "Tất cả trang của tệp PDF này đã có lớp chữ (hoặc đã được OCR).",
-        ),
+        notice: nextNotice("info", "Tệp PDF đã có sẵn lớp chữ."),
       });
       return;
     }
@@ -4171,8 +4138,8 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
           notice: nextNotice(
             "warning",
             result.processedCount > 0
-              ? `Đã hủy OCR. Đã lưu kết quả ${result.processedCount}/${result.totalTargetCount} trang vào IndexedDB.`
-              : "Đã hủy quá trình nhận diện chữ (OCR).",
+              ? `Đã hủy OCR (đã lưu ${result.processedCount}/${result.totalTargetCount} trang).`
+              : "Đã hủy OCR.",
           ),
         }));
         return;
@@ -4193,7 +4160,7 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
             : state.ocrState,
         notice: nextNotice(
           "success",
-          `Đã OCR xong ${result.processedCount} trang bằng Gemini Vision và lưu vào IndexedDB. Bạn có thể bôi đen chữ hoặc bấm Generate Atlas ngay.`,
+          `Đã OCR xong ${result.processedCount} trang.`,
         ),
       }));
     } catch (error) {
@@ -4277,7 +4244,12 @@ export const useAtlasStore = create<AtlasStoreState>((set, get) => ({
     }));
   },
 
-  clearNotice: () => {
-    set({ notice: null });
+  clearNotice: (noticeId?: number) => {
+    set((state) => {
+      if (typeof noticeId === "number" && state.notice?.id !== noticeId) {
+        return state;
+      }
+      return state.notice ? { notice: null } : state;
+    });
   },
 }));

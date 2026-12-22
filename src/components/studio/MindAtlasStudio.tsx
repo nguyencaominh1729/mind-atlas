@@ -14,6 +14,10 @@ import {
 } from "@/components/studio/OnboardingGuide";
 import { SplitWorkspace } from "@/components/studio/SplitWorkspace";
 import { TopBar } from "@/components/studio/TopBar";
+import {
+  getNoticeAutoDismissMs,
+  type StudioNoticeKind,
+} from "@/lib/ui/toast";
 import { isStudioTheme, THEME_STORAGE_KEY } from "@/lib/ui/theme";
 import { useIsMobileViewport } from "@/lib/ui/use-mobile-viewport";
 import { useAtlasStore } from "@/store/useAtlasStore";
@@ -66,8 +70,77 @@ export default function MindAtlasStudio() {
   const readerPanelRef = usePanelRef();
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const lastExpandedCommandNonceRef = useRef<number>(0);
+  const noticeTimerRef = useRef<number | null>(null);
+  const noticeStartedAtRef = useRef<number>(0);
+  const noticeRemainingMsRef = useRef<number>(0);
+  const noticeHoveredRef = useRef<boolean>(false);
   const [isReaderCollapsed, setIsReaderCollapsed] = useState(false);
   const isMobileViewport = useIsMobileViewport();
+
+  const stopNoticeTimer = useCallback(() => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+  }, []);
+
+  const startNoticeTimer = useCallback(
+    (noticeId: number, delayMs: number) => {
+      stopNoticeTimer();
+      noticeRemainingMsRef.current = delayMs;
+      noticeStartedAtRef.current = Date.now();
+      noticeTimerRef.current = window.setTimeout(() => {
+        noticeTimerRef.current = null;
+        clearNotice(noticeId);
+      }, delayMs);
+    },
+    [clearNotice, stopNoticeTimer],
+  );
+
+  // Ultra-snappy auto-dismiss: 1100ms for info/success, 2500ms for warning/error
+  useEffect(() => {
+    stopNoticeTimer();
+    if (!notice) {
+      noticeHoveredRef.current = false;
+      noticeRemainingMsRef.current = 0;
+      return;
+    }
+
+    const durationMs = getNoticeAutoDismissMs(notice.kind);
+    noticeRemainingMsRef.current = durationMs;
+
+    if (!noticeHoveredRef.current || isMobileViewport) {
+      startNoticeTimer(notice.id, durationMs);
+    }
+
+    return () => {
+      stopNoticeTimer();
+    };
+  }, [notice, isMobileViewport, startNoticeTimer, stopNoticeTimer]);
+
+  const handleNoticeMouseEnter = useCallback(() => {
+    if (isMobileViewport || !notice) return;
+    noticeHoveredRef.current = true;
+    if (noticeTimerRef.current !== null) {
+      const elapsed = Date.now() - noticeStartedAtRef.current;
+      noticeRemainingMsRef.current = Math.max(
+        0,
+        noticeRemainingMsRef.current - elapsed,
+      );
+      stopNoticeTimer();
+    }
+  }, [isMobileViewport, notice, stopNoticeTimer]);
+
+  const handleNoticeMouseLeave = useCallback(() => {
+    if (isMobileViewport || !notice) return;
+    noticeHoveredRef.current = false;
+    const remaining = noticeRemainingMsRef.current;
+    if (remaining <= 0) {
+      clearNotice(notice.id);
+      return;
+    }
+    startNoticeTimer(notice.id, remaining);
+  }, [isMobileViewport, notice, clearNotice, startNoticeTimer]);
 
   // Auto-expand collapsed desktop reader panel when a reader command is triggered (e.g. from Ctrl+K)
   useEffect(() => {
@@ -255,72 +328,88 @@ export default function MindAtlasStudio() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed right-3 bottom-[72px] left-3 z-50 sm:right-4 sm:bottom-16 sm:left-auto sm:max-w-md"
+          className="pointer-events-none fixed right-3 bottom-[72px] left-3 z-50 flex justify-center sm:right-4 sm:bottom-16 sm:left-auto sm:justify-end"
         >
-          {notice ? (
-            <div
-              className={`pointer-events-auto flex items-start gap-2.5 rounded-[8px] border px-3.5 py-2.5 text-[13px] leading-[1.45] shadow-[var(--shadow-overlay)] ${
-                notice.kind === "error"
-                  ? "border-status-danger/60 bg-surface-overlay text-text-primary"
-                  : notice.kind === "warning"
-                    ? "border-border-accent bg-surface-overlay text-text-primary"
-                    : notice.kind === "success"
-                      ? "border-status-success/50 bg-surface-overlay text-text-primary"
-                      : "border-border-default bg-surface-overlay text-text-primary"
-              }`}
-            >
-              {notice.kind === "error" ? (
-                <AlertCircle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-status-danger"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-              ) : notice.kind === "success" ? (
-                <CheckCircle2
-                  className="mt-0.5 h-4 w-4 shrink-0 text-status-success"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-              ) : (
-                <Info
-                  className="mt-0.5 h-4 w-4 shrink-0 text-accent-amber"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-              )}
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <span className="text-text-secondary">{notice.message}</span>
-                {notice.action?.type === "open-byok" ? (
-                  <div>
-                    <button
-                      type="button"
-                      data-testid="notice-open-byok-btn"
-                      onClick={() => {
-                        clearNotice();
-                        setByokModalOpen(true);
-                      }}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-accent-amber px-2.5 text-[11.5px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
-                    >
-                      <KeyRound
-                        className="h-3.5 w-3.5"
-                        strokeWidth={1.5}
-                        aria-hidden="true"
-                      />
-                      {notice.action.label}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                onClick={clearNotice}
-                aria-label="Đóng thông báo"
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
+          {notice ? (() => {
+            const kind: StudioNoticeKind = notice.kind;
+            const isAlert = kind === "error" || kind === "warning";
+            const hasAction = Boolean(notice.action);
+            return (
+              <div
+                key={notice.id}
+                data-testid="studio-toast"
+                data-notice-kind={kind}
+                onMouseEnter={handleNoticeMouseEnter}
+                onMouseLeave={handleNoticeMouseLeave}
+                className={`pointer-events-auto flex w-fit max-w-sm items-center gap-2 border py-1.5 px-3 text-xs leading-snug shadow-[var(--shadow-overlay)] sm:text-[13px] ${
+                  isAlert || hasAction ? "rounded-[14px]" : "rounded-full"
+                } ${
+                  kind === "error"
+                    ? "border-status-danger/60 bg-surface-overlay text-text-primary"
+                    : kind === "warning"
+                      ? "border-border-accent bg-surface-overlay text-text-primary"
+                      : kind === "success"
+                        ? "border-status-success/50 bg-surface-overlay text-text-primary"
+                        : "border-border-default bg-surface-overlay text-text-primary"
+                }`}
               >
-                <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
+                {kind === "error" ? (
+                  <AlertCircle
+                    className="h-3.5 w-3.5 shrink-0 text-status-danger"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                ) : kind === "success" ? (
+                  <CheckCircle2
+                    className="h-3.5 w-3.5 shrink-0 text-status-success"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Info
+                    className="h-3.5 w-3.5 shrink-0 text-accent-amber"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                )}
+                <span
+                  className={
+                    isAlert || hasAction
+                      ? "min-w-0 flex-1 text-text-secondary"
+                      : "min-w-0 truncate text-text-secondary"
+                  }
+                >
+                  {notice.message}
+                </span>
+                {notice.action?.type === "open-byok" ? (
+                  <button
+                    type="button"
+                    data-testid="notice-open-byok-btn"
+                    onClick={() => {
+                      clearNotice();
+                      setByokModalOpen(true);
+                    }}
+                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent-amber px-2 text-[11px] font-medium text-text-on-accent transition-colors hover:bg-accent-amber-hover"
+                  >
+                    <KeyRound
+                      className="h-3 w-3"
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                    />
+                    {notice.action.label}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => clearNotice()}
+                  aria-label="Đóng thông báo"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-surface-subtle hover:text-text-primary"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })() : null}
         </div>
       </div>
     </MotionConfig>

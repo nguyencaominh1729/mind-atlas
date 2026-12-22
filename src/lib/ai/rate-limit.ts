@@ -38,6 +38,24 @@ export interface ConsumeFreeTrialOcrQuotaResult {
   backend: RateLimitBackend;
 }
 
+export interface RefundFreeTrialQuotaResult {
+  refunded: boolean;
+  mode: AnalyzeMode;
+  used: number;
+  limit: number;
+  remaining: number;
+  backend: RateLimitBackend;
+}
+
+export interface RefundFreeTrialOcrQuotaResult {
+  refunded: boolean;
+  refundedPages: number;
+  used: number;
+  limit: number;
+  remaining: number;
+  backend: RateLimitBackend;
+}
+
 interface MemoryQuotaEntry {
   count: number;
   dateKey: string;
@@ -270,6 +288,38 @@ function consumeMemoryCount(
   };
 }
 
+function refundMemoryCount(
+  key: string,
+  todayKey: string,
+  limit: number,
+  amount = 1,
+): { refunded: boolean; used: number; remaining: number } {
+  const state = pruneExpiredMemoryEntries(todayKey);
+  const entry = state.entries.get(key);
+  const current = entry && entry.dateKey === todayKey ? entry.count : 0;
+  const delta = Math.max(1, Math.floor(amount));
+
+  if (current <= 0) {
+    return {
+      refunded: false,
+      used: 0,
+      remaining: limit,
+    };
+  }
+
+  const next = Math.max(0, current - delta);
+  if (next === 0) {
+    state.entries.delete(key);
+  } else {
+    state.entries.set(key, { count: next, dateKey: todayKey });
+  }
+  return {
+    refunded: true,
+    used: next,
+    remaining: Math.max(0, limit - next),
+  };
+}
+
 /**
  * Read-only lookup of a client IP's current daily Free Trial quota.
  * Never mutates counters.
@@ -468,6 +518,146 @@ export async function consumeFreeTrialOcrQuota(
     limit: limitOcrPages,
     remaining: mem.remaining,
     resetAt,
+    backend: "memory",
+  };
+}
+
+/**
+ * Refunds 1 consumed Free Trial turn for `(ip, mode)` when upstream Gemini fails
+ * with a transient `503 UNAVAILABLE` before generating any output.
+ * Clamps counters at `>= 0` on both Upstash Redis and in-memory fallback stores.
+ */
+export async function refundFreeTrialQuota(
+  ip: string,
+  mode: AnalyzeMode,
+  options?: RateLimitOptions,
+): Promise<RefundFreeTrialQuotaResult> {
+  const now = options?.now ? options.now() : new Date();
+  const { dateKey } = getUtcDayWindow(now);
+  const { limitGenerate, limitExpand } = getFreeTrialLimits();
+  const limit = mode === "expand" ? limitExpand : limitGenerate;
+  const bucket: RateLimitBucket = mode === "expand" ? "expand" : "initial";
+  const key = buildRateLimitKey(ip, bucket, dateKey);
+
+  const upstash = resolveUpstashConfig();
+  if (upstash) {
+    try {
+      const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+      const results = await executeUpstashPipeline(
+        upstash,
+        [["DECRBY", key, 1]],
+        fetchFn,
+      );
+      const rawValue = results[0]?.result;
+      const numeric =
+        typeof rawValue === "number"
+          ? rawValue
+          : typeof rawValue === "string"
+            ? Number.parseInt(rawValue.trim(), 10)
+            : 0;
+
+      if (Number.isFinite(numeric) && numeric < 0) {
+        try {
+          await executeUpstashPipeline(
+            upstash,
+            [["SET", key, 0, "EX", RATE_LIMIT_TTL_SECONDS]],
+            fetchFn,
+          );
+        } catch {
+          // Best-effort clamp if follow-up Redis write fails
+        }
+      }
+
+      const used = Number.isFinite(numeric) ? Math.max(0, Math.floor(numeric)) : 0;
+      return {
+        refunded: true,
+        mode,
+        used,
+        limit,
+        remaining: Math.max(0, limit - used),
+        backend: "upstash",
+      };
+    } catch {
+      // Graceful fallback to in-memory limiter if Upstash REST fails
+    }
+  }
+
+  const mem = refundMemoryCount(key, dateKey, limit, 1);
+  return {
+    refunded: mem.refunded,
+    mode,
+    used: mem.used,
+    limit,
+    remaining: mem.remaining,
+    backend: "memory",
+  };
+}
+
+/**
+ * Refunds `pageCount` consumed Free Trial OCR pages for `ip` when upstream
+ * Gemini fails with a transient `503 UNAVAILABLE` before returning OCR blocks.
+ */
+export async function refundFreeTrialOcrQuota(
+  ip: string,
+  pageCount: number,
+  options?: RateLimitOptions,
+): Promise<RefundFreeTrialOcrQuotaResult> {
+  const now = options?.now ? options.now() : new Date();
+  const { dateKey } = getUtcDayWindow(now);
+  const { limitOcrPages } = getFreeTrialLimits();
+  const refundedPages = Math.max(1, Math.floor(pageCount));
+  const key = buildRateLimitKey(ip, "ocr", dateKey);
+
+  const upstash = resolveUpstashConfig();
+  if (upstash) {
+    try {
+      const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+      const results = await executeUpstashPipeline(
+        upstash,
+        [["DECRBY", key, refundedPages]],
+        fetchFn,
+      );
+      const rawValue = results[0]?.result;
+      const numeric =
+        typeof rawValue === "number"
+          ? rawValue
+          : typeof rawValue === "string"
+            ? Number.parseInt(rawValue.trim(), 10)
+            : 0;
+
+      if (Number.isFinite(numeric) && numeric < 0) {
+        try {
+          await executeUpstashPipeline(
+            upstash,
+            [["SET", key, 0, "EX", RATE_LIMIT_TTL_SECONDS]],
+            fetchFn,
+          );
+        } catch {
+          // Best-effort clamp if follow-up Redis write fails
+        }
+      }
+
+      const used = Number.isFinite(numeric) ? Math.max(0, Math.floor(numeric)) : 0;
+      return {
+        refunded: true,
+        refundedPages,
+        used,
+        limit: limitOcrPages,
+        remaining: Math.max(0, limitOcrPages - used),
+        backend: "upstash",
+      };
+    } catch {
+      // Graceful fallback to in-memory limiter if Upstash REST fails
+    }
+  }
+
+  const mem = refundMemoryCount(key, dateKey, limitOcrPages, refundedPages);
+  return {
+    refunded: mem.refunded,
+    refundedPages,
+    used: mem.used,
+    limit: limitOcrPages,
+    remaining: mem.remaining,
     backend: "memory",
   };
 }

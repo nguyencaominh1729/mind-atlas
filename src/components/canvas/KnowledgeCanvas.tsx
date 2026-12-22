@@ -8,6 +8,7 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useReactFlow,
   useViewportStore,
   type Connection,
@@ -102,11 +103,13 @@ function ViewportZoomSync() {
 
 export interface KnowledgeCanvasProps {
   compactMobile?: boolean;
+  autoFitNonce?: number;
   onMobileNodeTap?: (nodeId: string) => void;
 }
 
 function KnowledgeCanvasInner({
   compactMobile = false,
+  autoFitNonce = 0,
   onMobileNodeTap,
 }: KnowledgeCanvasProps) {
   const activeDocument = useAtlasStore((s) => s.activeDocument);
@@ -148,6 +151,7 @@ function KnowledgeCanvasInner({
     zoomOut,
     zoomTo,
   } = useReactFlow<AtlasFlowNode, AtlasFlowEdge>();
+  const nodesInitialized = useNodesInitialized();
 
   const [showMiniMap, setShowMiniMap] = useState(false);
   const [nodeOverlays, setNodeOverlays] = useState<
@@ -155,6 +159,7 @@ function KnowledgeCanvasInner({
   >({});
 
   const initializedKeyRef = useRef<string | null>(null);
+  const mobileAutoFitKeyRef = useRef<string | null>(null);
   const lastLayoutNonceRef = useRef<number>(layoutNonce);
   const lastHistoryNonceRef = useRef<number>(historyNonce);
   const lastFocusNonceRef = useRef<number>(0);
@@ -218,8 +223,9 @@ function KnowledgeCanvasInner({
     return count;
   }, [rawNodes]);
 
-  // Apply saved Dexie viewport OR clean Meso-friendly initial fitView per document
+  // Apply saved Dexie viewport OR clean Meso-friendly initial fitView per document (desktop)
   useEffect(() => {
+    if (compactMobile) return;
     if (!graph || graph.nodes.length === 0) {
       initializedKeyRef.current = null;
       return;
@@ -230,15 +236,7 @@ function KnowledgeCanvasInner({
     initializedKeyRef.current = graphKey;
 
     const rafId = window.requestAnimationFrame(() => {
-      if (compactMobile) {
-        syncZoomTier(0.68, true);
-        void fitView({
-          padding: 0.16,
-          duration: 0,
-          minZoom: 0.35,
-          maxZoom: 0.85,
-        });
-      } else if (graphHasSavedViewport && graph.viewport.zoom > 0) {
+      if (graphHasSavedViewport && graph.viewport.zoom > 0) {
         syncZoomTier(graph.viewport.zoom, true);
         void setViewport(graph.viewport, { duration: 0 });
       } else {
@@ -253,6 +251,37 @@ function KnowledgeCanvasInner({
 
     return () => window.cancelAnimationFrame(rafId);
   }, [compactMobile, graph, graphHasSavedViewport, fitView, setViewport, syncZoomTier]);
+
+  // Mobile Sơ đồ auto-fit: wait for React Flow node measurement (`useNodesInitialized`)
+  // and center the cluster exactly once per switch/graph version on 390px screens.
+  useEffect(() => {
+    if (!compactMobile) return;
+    if (!graph || flowNodes.length === 0) {
+      mobileAutoFitKeyRef.current = null;
+      return;
+    }
+    if (!nodesInitialized) return;
+
+    const mobileFitKey = `${graph.documentId}:${graph.version}:${autoFitNonce}`;
+    if (mobileAutoFitKeyRef.current === mobileFitKey) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      mobileAutoFitKeyRef.current = mobileFitKey;
+      void fitView({
+        padding: 0.18,
+        duration: getMotionDuration(250),
+      });
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    compactMobile,
+    graph,
+    flowNodes.length,
+    nodesInitialized,
+    autoFitNonce,
+    fitView,
+  ]);
 
   // Clear transient drag overlays when Undo/Redo restores historical node coordinates
   useEffect(() => {
@@ -276,15 +305,22 @@ function KnowledgeCanvasInner({
     if (!graph || graph.nodes.length === 0) return;
 
     const rafId = window.requestAnimationFrame(() => {
-      void fitView({
-        padding: 0.14,
-        duration: getMotionDuration(320),
-        minZoom: 0.55,
-        maxZoom: 0.9,
-      });
+      void fitView(
+        compactMobile
+          ? {
+              padding: 0.18,
+              duration: getMotionDuration(250),
+            }
+          : {
+              padding: 0.14,
+              duration: getMotionDuration(320),
+              minZoom: 0.55,
+              maxZoom: 0.9,
+            },
+      );
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [layoutNonce, graph, fitView]);
+  }, [layoutNonce, compactMobile, graph, fitView]);
 
   // Bidirectional Reader -> Canvas focus: smoothly pan & center on requested node
   useEffect(() => {
@@ -323,11 +359,18 @@ function KnowledgeCanvasInner({
 
     const rafId = window.requestAnimationFrame(() => {
       if (canvasCommand.type === "fit") {
-        void fitView({
-          padding: 0.14,
-          duration: getMotionDuration(320),
-          maxZoom: 1.0,
-        });
+        void fitView(
+          compactMobile
+            ? {
+                padding: 0.18,
+                duration: getMotionDuration(250),
+              }
+            : {
+                padding: 0.14,
+                duration: getMotionDuration(320),
+                maxZoom: 1.0,
+              },
+        );
       } else if (canvasCommand.type === "zoom-tier" && canvasCommand.tier) {
         const targetZoom = ZOOM_TIER_TARGET_ZOOM[canvasCommand.tier];
         syncZoomTier(targetZoom, true);
@@ -347,7 +390,7 @@ function KnowledgeCanvasInner({
     });
 
     return () => window.cancelAnimationFrame(rafId);
-  }, [canvasCommand, fitView, syncZoomTier, zoomTo]);
+  }, [canvasCommand, compactMobile, fitView, syncZoomTier, zoomTo]);
 
   // Full Canvas keyboard navigation: Arrows, Enter, Space, E, F, 0, +, -, Delete/Backspace
   useEffect(() => {

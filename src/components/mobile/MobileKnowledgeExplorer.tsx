@@ -225,6 +225,7 @@ export function MobileKnowledgeExplorer({
   const isLayouting = useAtlasStore((s) => s.isLayouting);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [graphViewNonce, setGraphViewNonce] = useState(0);
 
   const format: DocumentFormat = activeDocument?.format ?? "pdf";
   const hasNodes = Boolean(graph && graph.nodes.length > 0);
@@ -267,6 +268,7 @@ export function MobileKnowledgeExplorer({
   const switchMode = (nextMode: MobileExploreMode) => {
     onExploreModeChange(nextMode);
     if (nextMode === "graph") {
+      setGraphViewNonce((prev) => prev + 1);
       setZoomTierMode("auto", 0.68);
     }
   };
@@ -298,7 +300,7 @@ export function MobileKnowledgeExplorer({
                 onExploreModeChange("cards");
               }
             }}
-            placeholder="Tìm thẻ, trích dẫn, p. 04…"
+            placeholder="Tìm thẻ..."
             autoComplete="off"
             spellCheck={false}
             className="h-11 w-full rounded-[12px] border border-border-default bg-surface-elevated pr-10 pl-9 text-[14.5px] text-text-primary placeholder:text-text-disabled focus:border-accent-amber"
@@ -816,10 +818,13 @@ export function MobileKnowledgeExplorer({
           data-testid="mobile-graph-overview"
           className="relative min-h-0 flex-1 overflow-hidden"
         >
-          <KnowledgeCanvas
-            compactMobile
-            onMobileNodeTap={(nodeId) => onOpenNodeDetail(nodeId, "peek")}
-          />
+          <div className="absolute inset-0">
+            <KnowledgeCanvas
+              compactMobile
+              autoFitNonce={graphViewNonce}
+              onMobileNodeTap={(nodeId) => onOpenNodeDetail(nodeId, "peek")}
+            />
+          </div>
 
           {hasNodes ? (
             <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 z-20 flex items-center justify-end gap-2">

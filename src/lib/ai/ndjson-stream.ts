@@ -1,4 +1,15 @@
-import { APICallError, NoOutputGeneratedError, RetryError } from "ai";
+import { NoOutputGeneratedError } from "ai";
+import {
+  buildGeminiAttemptPlan,
+  extractProviderError,
+  GEMINI_OVERLOAD_MESSAGE_VI,
+  isAbortLikeError,
+  isGeminiModelNotFoundError,
+  isGeminiOverloadError,
+  sleepWithAbort,
+  type ExtractedProviderError,
+  type GeminiAttemptStep,
+} from "@/lib/ai/gemini-resilience";
 import {
   atlasSynthesisBatchSchema,
   type AnalyzeErrorCode,
@@ -48,13 +59,6 @@ export interface SanitizedAnalyzeError {
   status: number;
 }
 
-interface ExtractedProviderError {
-  statusCode?: number;
-  providerStatus?: string;
-  providerMessage?: string;
-  rawMessage: string;
-}
-
 const API_KEY_PATTERNS = [
   /AIza[0-9A-Za-z\-_]{8,}/g,
   /AQ\.[0-9A-Za-z._\-]{6,}/g,
@@ -91,165 +95,6 @@ export function redactSensitiveText(raw: string, apiKey?: string): string {
 function truncateDetail(detail: string, maxLen = 220): string {
   if (detail.length <= maxLen) return detail;
   return `${detail.slice(0, maxLen - 1).trimEnd()}…`;
-}
-
-function parseGoogleErrorJson(rawBody: string): {
-  status?: string;
-  message?: string;
-  code?: number;
-} | null {
-  try {
-    const parsed: unknown = JSON.parse(rawBody);
-    return extractGoogleErrorObject(parsed);
-  } catch {
-    return null;
-  }
-}
-
-function extractGoogleErrorObject(value: unknown): {
-  status?: string;
-  message?: string;
-  code?: number;
-} | null {
-  if (typeof value !== "object" || value === null) return null;
-  const record = value as Record<string, unknown>;
-  const target =
-    typeof record.error === "object" && record.error !== null
-      ? (record.error as Record<string, unknown>)
-      : record;
-
-  const status = typeof target.status === "string" ? target.status : undefined;
-  const message =
-    typeof target.message === "string" ? target.message : undefined;
-  const code =
-    typeof target.code === "number" && Number.isFinite(target.code)
-      ? target.code
-      : undefined;
-
-  if (!status && !message && code === undefined) return null;
-  return { status, message, code };
-}
-
-function readMessageFromUnknown(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  if (typeof error === "object" && error !== null) {
-    const rec = error as Record<string, unknown>;
-    if (typeof rec.message === "string") return rec.message;
-  }
-  return "";
-}
-
-/**
- * Unrolls `ai@7` `RetryError.lastError`, `APICallError` (`statusCode`,
- * `responseBody`, `data.error`), and nested `cause` chains to recover the real
- * upstream HTTP status and Google error payload.
- */
-function extractProviderError(error: unknown): ExtractedProviderError {
-  let statusCode: number | undefined;
-  let providerStatus: string | undefined;
-  let providerMessage: string | undefined;
-  let rawMessage = readMessageFromUnknown(error);
-
-  const visited = new Set<unknown>();
-  const queue: unknown[] = [error];
-
-  while (queue.length > 0 && visited.size < 16) {
-    const current = queue.shift();
-    if (current == null || visited.has(current)) continue;
-    visited.add(current);
-
-    // 1) ai@7 RetryError -> unwrap lastError and errors[]
-    if (RetryError.isInstance(current)) {
-      if (current.lastError) queue.unshift(current.lastError);
-      if (Array.isArray(current.errors) && current.errors.length > 0) {
-        queue.push(current.errors[current.errors.length - 1]);
-      }
-    }
-
-    // 2) ai@7 APICallError -> direct statusCode, data, responseBody
-    if (APICallError.isInstance(current)) {
-      if (statusCode === undefined && typeof current.statusCode === "number") {
-        statusCode = current.statusCode;
-      }
-      if (!rawMessage && current.message) {
-        rawMessage = current.message;
-      }
-      if (current.data !== undefined) {
-        const fromData = extractGoogleErrorObject(current.data);
-        if (fromData) {
-          providerStatus ??= fromData.status;
-          providerMessage ??= fromData.message;
-          statusCode ??= fromData.code;
-        }
-      }
-      if (typeof current.responseBody === "string" && current.responseBody.trim()) {
-        const fromBody = parseGoogleErrorJson(current.responseBody);
-        if (fromBody) {
-          providerStatus ??= fromBody.status;
-          providerMessage ??= fromBody.message;
-          statusCode ??= fromBody.code;
-        }
-      }
-    }
-
-    // 3) Duck-typed inspection for serialized / custom / mocked RetryError & APICallError objects
-    if (typeof current === "object") {
-      const rec = current as Record<string, unknown>;
-
-      if (rec.lastError !== undefined) {
-        queue.unshift(rec.lastError);
-      }
-      if (Array.isArray(rec.errors) && rec.errors.length > 0) {
-        queue.push(rec.errors[rec.errors.length - 1]);
-      }
-      if (rec.cause !== undefined) {
-        queue.push(rec.cause);
-      }
-
-      if (statusCode === undefined) {
-        if (typeof rec.statusCode === "number" && Number.isFinite(rec.statusCode)) {
-          statusCode = rec.statusCode;
-        } else if (typeof rec.status === "number" && Number.isFinite(rec.status)) {
-          statusCode = rec.status;
-        }
-      }
-
-      if (rec.data !== undefined) {
-        const fromData = extractGoogleErrorObject(rec.data);
-        if (fromData) {
-          providerStatus ??= fromData.status;
-          providerMessage ??= fromData.message;
-          statusCode ??= fromData.code;
-        }
-      }
-
-      if (typeof rec.responseBody === "string" && rec.responseBody.trim()) {
-        const fromBody = parseGoogleErrorJson(rec.responseBody);
-        if (fromBody) {
-          providerStatus ??= fromBody.status;
-          providerMessage ??= fromBody.message;
-          statusCode ??= fromBody.code;
-        }
-      }
-
-      if (typeof rec.message === "string" && rec.message.trim()) {
-        if (!rawMessage || rawMessage.startsWith("Failed after")) {
-          rawMessage = rec.message;
-        }
-      }
-    }
-  }
-
-  return { statusCode, providerStatus, providerMessage, rawMessage };
-}
-
-function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted) return true;
-  if (error instanceof DOMException && error.name === "AbortError") return true;
-  if (error instanceof Error && error.name === "AbortError") return true;
-  const msg = readMessageFromUnknown(error).toLowerCase();
-  return msg.includes("aborted") || msg.includes("abort");
 }
 
 function formatCleanDetail(
@@ -368,6 +213,15 @@ export function sanitizeAnalyzeError(
       message: detail
         ? `Yêu cầu bị Gemini từ chối (400): ${detail}`
         : "Yêu cầu gửi lên mô hình không hợp lệ (400) hoặc vượt ngưỡng xử lý. Hãy thử chọn dải trang nhỏ hơn.",
+    };
+  }
+
+  // 503 — Transient Gemini overload / high demand / UNAVAILABLE
+  if (isGeminiOverloadError(error, options.signal)) {
+    return {
+      code: "MODEL_ERROR",
+      status: 503,
+      message: GEMINI_OVERLOAD_MESSAGE_VI,
     };
   }
 
@@ -564,6 +418,225 @@ export function createAtlasNdjsonStream(
             : error;
 
         const sanitized = sanitizeAnalyzeError(rootError, {
+          signal,
+          apiKey,
+        });
+        emitEvent({
+          type: "error",
+          code: sanitized.code,
+          message: sanitized.message,
+          status: sanitized.status,
+        });
+      } finally {
+        closeSafely();
+      }
+    },
+  });
+}
+
+export interface ResilientAtlasNdjsonStreamSource extends AtlasNdjsonStreamSource {
+  getStreamError?: () => unknown;
+}
+
+export interface CreateResilientNdjsonStreamOptions
+  extends Omit<CreateNdjsonStreamOptions, "getStreamError"> {
+  primaryModelId: string;
+  fallbackModelId: string | null;
+  retryDelayMs?: number;
+  sleepImpl?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * Invoked once before emitting the final `503` error event when all attempts
+   * fail due to Gemini overload before any partial data has been emitted.
+   */
+  onOverloadExhausted?: () => Promise<void> | void;
+}
+
+/**
+ * Streaming NDJSON orchestrator with automatic `503 UNAVAILABLE` resilience:
+ * - Before the first partial event is emitted, retries the primary model once
+ *   after `800ms`, then falls back to the resolved fallback model.
+ * - Once any partial data has been emitted to the client, never restarts mid-stream.
+ * - Runs `onOverloadExhausted` (e.g., Free Trial quota refund) before emitting
+ *   the concise Vietnamese `503` error event.
+ */
+export function createResilientAtlasNdjsonStream(
+  startAttempt: (step: GeminiAttemptStep) => ResilientAtlasNdjsonStreamSource,
+  options: CreateResilientNdjsonStreamOptions,
+): ReadableStream<Uint8Array> {
+  const throttleMs = options.throttleMs ?? DEFAULT_PARTIAL_THROTTLE_MS;
+  const now = options.now ?? (() => Date.now());
+  const signal = options.signal;
+  const apiKey = options.apiKey;
+  const sleep = options.sleepImpl ?? sleepWithAbort;
+  const plan = buildGeminiAttemptPlan({
+    primaryModelId: options.primaryModelId,
+    fallbackModelId: options.fallbackModelId,
+    retryDelayMs: options.retryDelayMs,
+  });
+  const encoder = new TextEncoder();
+
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const startedAt = now();
+      let seq = 0;
+      let lastEmittedAt = Number.NEGATIVE_INFINITY;
+      let lastNodeCount = 0;
+      let lastEdgeCount = 0;
+      let lastSignature = "";
+      let hasEmittedAnyData = false;
+      let lastOverloadError: unknown = null;
+      let closed = false;
+
+      const emitEvent = (
+        event: NdjsonPartialEvent | NdjsonCompleteEvent | NdjsonErrorEvent,
+      ) => {
+        if (closed) return;
+        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      };
+
+      const closeSafely = () => {
+        if (closed) return;
+        closed = true;
+        controller.close();
+      };
+
+      try {
+        for (let i = 0; i < plan.length; i += 1) {
+          const step = plan[i]!;
+
+          if (signal?.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+
+          if (step.delayBeforeMs > 0) {
+            await sleep(step.delayBeforeMs, signal);
+          }
+
+          const source = startAttempt(step);
+          const finalOutputPromise = Promise.resolve(source.output);
+          finalOutputPromise.catch(() => undefined);
+
+          try {
+            for await (const rawPartial of source.partialOutputStream) {
+              if (signal?.aborted) {
+                throw new DOMException("Aborted", "AbortError");
+              }
+              if (!rawPartial || typeof rawPartial !== "object") continue;
+
+              const nodeCount = countValidNodes(rawPartial);
+              const edgeCount = countValidEdges(rawPartial);
+              if (nodeCount === 0 && edgeCount === 0) continue;
+
+              const signature = buildSubstantiveSignature(rawPartial);
+              const nodeCountIncreased = nodeCount > lastNodeCount;
+              const edgeCountIncreased = edgeCount > lastEdgeCount;
+              const substantiveChanged = signature !== lastSignature;
+
+              if (
+                !nodeCountIncreased &&
+                !edgeCountIncreased &&
+                !substantiveChanged
+              ) {
+                continue;
+              }
+
+              const currentTime = now();
+              const elapsedSinceEmit = currentTime - lastEmittedAt;
+
+              if (!nodeCountIncreased && elapsedSinceEmit < throttleMs) {
+                continue;
+              }
+
+              seq += 1;
+              lastEmittedAt = currentTime;
+              lastNodeCount = nodeCount;
+              lastEdgeCount = edgeCount;
+              lastSignature = signature;
+              hasEmittedAnyData = true;
+
+              emitEvent({
+                type: "partial",
+                seq,
+                elapsedMs: Math.max(0, currentTime - startedAt),
+                data: rawPartial,
+              });
+            }
+
+            if (signal?.aborted) {
+              throw new DOMException("Aborted", "AbortError");
+            }
+
+            const capturedBeforeOutput = source.getStreamError?.();
+            if (capturedBeforeOutput) {
+              throw capturedBeforeOutput;
+            }
+
+            const completeOutput = atlasSynthesisBatchSchema.parse(
+              await finalOutputPromise,
+            );
+
+            hasEmittedAnyData = true;
+            emitEvent({
+              type: "complete",
+              elapsedMs: Math.max(0, now() - startedAt),
+              data: completeOutput,
+            });
+            return;
+          } catch (attemptError) {
+            const upstreamError = source.getStreamError?.();
+            const rootError =
+              upstreamError &&
+              (NoOutputGeneratedError.isInstance(attemptError) ||
+                upstreamError !== attemptError)
+                ? upstreamError
+                : attemptError;
+
+            if (isAbortLikeError(rootError, signal)) {
+              throw rootError;
+            }
+
+            const isOverload = isGeminiOverloadError(rootError, signal);
+            if (isOverload) {
+              lastOverloadError = rootError;
+              if (!hasEmittedAnyData && i < plan.length - 1) {
+                continue;
+              }
+            }
+
+            const effectiveError =
+              step.isFallback &&
+              !hasEmittedAnyData &&
+              lastOverloadError !== null &&
+              isGeminiModelNotFoundError(rootError)
+                ? lastOverloadError
+                : rootError;
+
+            if (
+              !hasEmittedAnyData &&
+              isGeminiOverloadError(effectiveError, signal)
+            ) {
+              try {
+                await options.onOverloadExhausted?.();
+              } catch {
+                // Never suppress error event delivery if refund persistence fails
+              }
+            }
+
+            const sanitized = sanitizeAnalyzeError(effectiveError, {
+              signal,
+              apiKey,
+            });
+            emitEvent({
+              type: "error",
+              code: sanitized.code,
+              message: sanitized.message,
+              status: sanitized.status,
+            });
+            return;
+          }
+        }
+      } catch (outerError) {
+        const sanitized = sanitizeAnalyzeError(outerError, {
           signal,
           apiKey,
         });

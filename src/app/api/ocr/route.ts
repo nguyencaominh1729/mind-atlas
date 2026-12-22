@@ -1,8 +1,11 @@
-import {
-  createGoogle,
-  type GoogleLanguageModelOptions,
-} from "@ai-sdk/google";
+import { createGoogle } from "@ai-sdk/google";
 import { generateText, Output } from "ai";
+import {
+  buildGeminiProviderOptions,
+  isGeminiOverloadError,
+  resolveGeminiFallbackModelId,
+  runWithGeminiOverloadResilience,
+} from "@/lib/ai/gemini-resilience";
 import { sanitizeAnalyzeError } from "@/lib/ai/ndjson-stream";
 import {
   ocrApiResponseSchema,
@@ -12,6 +15,7 @@ import {
 import {
   consumeFreeTrialOcrQuota,
   extractClientIp,
+  refundFreeTrialOcrQuota,
 } from "@/lib/ai/rate-limit";
 import {
   resolveAuthorizedGeminiModelId,
@@ -126,11 +130,17 @@ export async function POST(request: Request): Promise<Response> {
 
   // 4) Public Free Trial daily OCR page quota (10 pages/day/IP; completely bypassed for BYOK)
   let remainingOcrPages: number | null = null;
+  let trialClientIp: string | null = null;
+  let consumedOcrPages = 0;
+  const quotaTimestamp = new Date();
+
   if (!auth.isByok) {
     const clientIp = extractClientIp(request);
+    trialClientIp = clientIp;
     const quota = await consumeFreeTrialOcrQuota(
       clientIp,
       parsed.data.pages.length,
+      { now: () => quotaTimestamp },
     );
 
     if (!quota.allowed) {
@@ -160,54 +170,64 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
+    consumedOcrPages = parsed.data.pages.length;
     remainingOcrPages = quota.remaining;
   }
 
   // 5) Gemini Vision structured OCR via ai@7 (`generateText` + `Output.object`)
+  //    with automatic 503 retry (800ms), fallback model switch, and quota refund
   try {
-    const modelId = resolveAuthorizedGeminiModelId({
+    const headerModel = request.headers.get("x-gemini-model");
+    const primaryModelId = resolveAuthorizedGeminiModelId({
       isByok: auth.isByok,
-      headerModel: request.headers.get("x-gemini-model"),
+      headerModel,
       envModel: process.env.GEMINI_MODEL_ID,
     });
+    const fallbackModelId = resolveGeminiFallbackModelId({
+      primaryModelId,
+      isByok: auth.isByok,
+      headerModel,
+    });
     const googleProvider = createGoogle({ apiKey: auth.apiKey });
-    const model = googleProvider(modelId);
-
-    const googleOptions: GoogleLanguageModelOptions = {
-      structuredOutputs: true,
-      thinkingConfig: {
-        thinkingLevel: "minimal",
-      },
-    };
 
     const systemPrompt = buildOcrSystemPrompt(parsed.data.language);
 
     const ocrPages = await Promise.all(
       parsed.data.pages.map(async (page) => {
-        const result = await generateText({
-          model,
-          system: systemPrompt,
-          messages: [
-            {
-              role: "user",
-              content: [
+        const result = await runWithGeminiOverloadResilience({
+          primaryModelId,
+          fallbackModelId,
+          signal: request.signal,
+          execute: (step) =>
+            generateText({
+              model: googleProvider(step.modelId),
+              system: systemPrompt,
+              messages: [
                 {
-                  type: "text",
-                  text: buildOcrUserPrompt(page.unitIndex, parsed.data.language),
-                },
-                {
-                  type: "file",
-                  data: page.dataBase64,
-                  mediaType: page.mimeType,
+                  role: "user",
+                  content: [
+                    {
+                      type: "text",
+                      text: buildOcrUserPrompt(
+                        page.unitIndex,
+                        parsed.data.language,
+                      ),
+                    },
+                    {
+                      type: "file",
+                      data: page.dataBase64,
+                      mediaType: page.mimeType,
+                    },
+                  ],
                 },
               ],
-            },
-          ],
-          output: Output.object({ schema: ocrPageResultSchema }),
-          abortSignal: request.signal,
-          providerOptions: {
-            google: googleOptions,
-          },
+              output: Output.object({ schema: ocrPageResultSchema }),
+              maxRetries: 0,
+              abortSignal: request.signal,
+              providerOptions: {
+                google: buildGeminiProviderOptions(step.modelId),
+              },
+            }),
         });
 
         const blocks = result.output?.blocks ?? [];
@@ -233,6 +253,32 @@ export async function POST(request: Request): Promise<Response> {
       headers: responseHeaders,
     });
   } catch (error) {
+    const errorHeaders: Record<string, string> = {
+      ...JSON_HEADERS,
+    };
+
+    if (
+      consumedOcrPages > 0 &&
+      trialClientIp &&
+      isGeminiOverloadError(error, request.signal)
+    ) {
+      try {
+        const refunded = await refundFreeTrialOcrQuota(
+          trialClientIp,
+          consumedOcrPages,
+          { now: () => quotaTimestamp },
+        );
+        errorHeaders["X-MindAtlas-Ocr-Quota-Remaining"] = String(
+          refunded.remaining,
+        );
+        errorHeaders["X-MindAtlas-Quota-Remaining"] = String(
+          refunded.remaining,
+        );
+      } catch {
+        // Never suppress error response if refund persistence fails
+      }
+    }
+
     const sanitized = sanitizeAnalyzeError(error, {
       signal: request.signal,
       apiKey: auth.apiKey,
@@ -249,7 +295,7 @@ export async function POST(request: Request): Promise<Response> {
           sanitized.status >= 400 && sanitized.status <= 599
             ? sanitized.status
             : 502,
-        headers: JSON_HEADERS,
+        headers: errorHeaders,
       },
     );
   }
